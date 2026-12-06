@@ -208,6 +208,9 @@ fn tools_schema() -> Vec<Value> {
             "query": {"type":"string","description":"搜索关键词"},
             "top_n": {"type":"integer","description":"返回数量，默认5"}
         })),
+        tool("list_operations", "查看操作历史：清理/卸载/删除记录及累计释放量。用户问「我清过什么」「清理了多少」「最近删了啥」时用", json!({
+            "limit": {"type":"integer","description":"可选：返回条数，默认50"}
+        })),
         tool("notify", "向用户发送一条桌面通知（任务完成时告知用户）", json!({
             "title": {"type":"string","description":"通知标题"},
             "body": {"type":"string","description":"通知内容"}
@@ -837,6 +840,12 @@ async fn execute_tool(app: &AppHandle, name: &str, args: &Value) -> Result<Strin
         "clean_memory" => {
             let res = crate::modules::system::clean_memory().await?;
             Ok(res.to_string())
+        }
+        "list_operations" => {
+            let limit = args["limit"].as_i64().unwrap_or(50);
+            let list = crate::db::list_operations(limit).await?;
+            let summary = crate::db::operations_summary().await?;
+            Ok(json!({"operations": list, "summary": summary}).to_string())
         }
         "clean_temp_files" => {
             let res = crate::modules::file::clean_temp_files().await?;

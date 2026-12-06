@@ -41,6 +41,9 @@ fn main() {
             db::get_setting,
             db::set_setting,
             db::list_settings,
+            db::list_operations,
+            db::operations_summary,
+            db::clear_operations,
             // Model management
             modules::model::list_ollama_models,
             modules::model::pull_ollama_model,

@@ -199,6 +199,16 @@ pub fn cleanup_app_data(path: String) -> Result<String, String> {
         freed as f64 / MB as f64,
         if fails.is_empty() { String::new() } else { format!("\n失败 {} 项：{}", fails.len(), fails.join("; ")) }
     );
+    // 埋点：记录本次应用数据清理
+    if count > 0 {
+        let label = if app_name.is_empty() { bundle_id.clone() } else { app_name.clone() };
+        let _ = crate::db::record_operation(
+            crate::db::operation_actions::CLEAN_APP_DATA,
+            &label,
+            freed,
+            &format!("{} 项应用数据，可恢复", count),
+        );
+    }
     Ok(msg)
 }
 
@@ -317,6 +327,14 @@ pub fn uninstall_app(path: String) -> Result<String, String> {
     );
     if !notes.is_empty() { msg.push_str("\n· "); msg.push_str(&notes.join("；")); }
     if !fails.is_empty() { msg.push_str(&format!("\n部分项未完成：{}", fails.join("；"))); }
+
+    // 埋点：记录本次卸载（应用本体 + 数据）
+    let _ = crate::db::record_operation(
+        crate::db::operation_actions::UNINSTALL_APP,
+        &display_name,
+        size.saturating_add(freed),
+        &format!("应用 + {} 项数据，可恢复", data_count),
+    );
     Ok(msg)
 }
 

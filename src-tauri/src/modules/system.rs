@@ -264,6 +264,15 @@ pub async fn clean_memory() -> Result<serde_json::Value, String> {
         let after = sys.available_memory();
         let freed = after.saturating_sub(before);
         let mb = 1024u64 * 1024u64;
+        // 埋点：记录本次内存整理（不删文件，释放量为实测差值）
+        if freed > 0 {
+            let _ = crate::db::record_operation(
+                crate::db::operation_actions::CLEAN_MEMORY,
+                "系统内存",
+                freed,
+                "整理 inactive 缓存页（回收内存，非磁盘文件）",
+            );
+        }
         Ok(serde_json::json!({
             "message": format!("已整理内存：可用 {} MB → {} MB，释放约 {} MB",
                 before / mb, after / mb, freed / mb),

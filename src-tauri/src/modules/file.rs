@@ -293,6 +293,9 @@ pub struct TrashFailure {
 pub struct TrashResult {
     pub moved: Vec<String>,
     pub failed: Vec<TrashFailure>,
+    /// 成功移到废纸篓的文件总字节数（供操作历史记录）
+    #[serde(default)]
+    pub freed_bytes: u64,
 }
 
 /// 把用户勾选的大文件移到废纸篓（可恢复，绝不永久删除）。
@@ -303,7 +306,23 @@ pub fn trash_files(paths: Vec<String>) -> Result<TrashResult, String> {
     let home = dirs::home_dir().ok_or("无法定位用户主目录")?;
     let trash = home.join(".Trash");
     fs::create_dir_all(&trash).map_err(|e| format!("无法访问废纸篓: {}", e))?;
-    Ok(trash_files_to(paths, &trash))
+    let result = trash_files_to(paths, &trash);
+    // 埋点：记录本次删除（失败不影响主流程）
+    if !result.moved.is_empty() {
+        let target = if result.moved.len() == 1 {
+            result.moved[0].clone()
+        } else {
+            format!("{} 个文件", result.moved.len())
+        };
+        let detail = format!("移到废纸篓，可恢复{}项", result.moved.len());
+        let _ = crate::db::record_operation(
+            crate::db::operation_actions::TRASH_FILES,
+            &target,
+            result.freed_bytes,
+            &detail,
+        );
+    }
+    Ok(result)
 }
 
 /// 核心逻辑（trash 路径可注入，便于测试）
@@ -320,6 +339,7 @@ fn trash_files_to(paths: Vec<String>, trash: &Path) -> TrashResult {
 
     let mut moved = Vec::new();
     let mut failed = Vec::new();
+    let mut freed_bytes = 0u64;
 
     for raw in paths {
         let expanded = expand_tilde(&raw);
@@ -374,7 +394,13 @@ fn trash_files_to(paths: Vec<String>, trash: &Path) -> TrashResult {
         }
 
         match fs::rename(&canon, &dest) {
-            Ok(_) => moved.push(raw),
+            Ok(_) => {
+                // 用移动前的文件大小累计释放量（元数据此时仍可读）
+                if let Ok(meta) = fs::metadata(&dest) {
+                    freed_bytes = freed_bytes.saturating_add(meta.len());
+                }
+                moved.push(raw)
+            }
             Err(e) => {
                 let reason = if e.raw_os_error() == Some(18) {
                     "跨磁盘移动失败，请手动处理".into()
@@ -386,7 +412,7 @@ fn trash_files_to(paths: Vec<String>, trash: &Path) -> TrashResult {
         }
     }
 
-    TrashResult { moved, failed }
+    TrashResult { moved, failed, freed_bytes }
 }
 
 /// Clean temp/cache files: actually move them to Trash (recoverable).
@@ -443,6 +469,19 @@ pub async fn clean_temp_files() -> Result<serde_json::Value, String> {
         freed_bytes as f64 / 1_000_000.0,
         if fails.is_empty() { String::new() } else { format!("\n失败 {} 项：{}", fails.len(), fails.join("; ")) }
     );
+    // 埋点：记录本次缓存清理
+    if cleaned_count > 0 {
+        let target = temp_cache_targets()
+            .iter()
+            .map(|p| p.file_name().unwrap_or_default().to_string_lossy().to_string())
+            .collect::<Vec<_>>().join("、");
+        let _ = crate::db::record_operation(
+            crate::db::operation_actions::CLEAN_TEMP,
+            &target,
+            freed_bytes,
+            &format!("{} 项缓存，可恢复", cleaned_count),
+        );
+    }
     Ok(serde_json::json!({
         "freed_bytes": freed_bytes,
         "cleaned_count": cleaned_count,
