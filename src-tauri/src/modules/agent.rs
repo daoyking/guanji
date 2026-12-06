@@ -175,8 +175,12 @@ fn tools_schema() -> Vec<Value> {
         tool("scan_downloads", "扫描下载目录，找出占用空间大的文件", json!({
             "threshold_mb": {"type":"number","description":"大小阈值（MB），默认50"}
         })),
-        tool("find_duplicates", "在指定路径查找重复文件", json!({
+        tool("find_duplicates", "在指定路径查找重复文件（全量内容哈希确认，不误报同尺寸不同内容的文件）", json!({
             "paths": {"type":"array","items":{"type":"string"},"description":"要检查的目录路径数组"}
+        })),
+        tool("find_duplicates_all", "全盘扫描重复文件（Spotlight 秒级定位大文件 + 内容哈希确认）。用户问「有没有重复文件」「清理重复文件」时优先用这个", json!({
+            "threshold_mb": {"type":"number","description":"大小阈值（MB），默认10"},
+            "limit": {"type":"number","description":"最多返回组数，默认20"}
         })),
         tool("clean_memory", "整理系统内存：回收 inactive 缓存页释放内存，不会删除任何文件，无需确认直接执行", json!({})),
         tool("clean_temp_files", "清理磁盘上的系统临时文件（会删除文件，需用户确认）", json!({})),
@@ -822,6 +826,12 @@ async fn execute_tool(app: &AppHandle, name: &str, args: &Value) -> Result<Strin
                 .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
                 .unwrap_or_else(|| vec![dirs::download_dir().unwrap_or_default().to_string_lossy().to_string()]);
             let groups = crate::modules::file::find_duplicates(paths).await?;
+            Ok(json!(groups).to_string())
+        }
+        "find_duplicates_all" => {
+            let threshold = args["threshold_mb"].as_f64().unwrap_or(10.0);
+            let limit = args["limit"].as_u64().unwrap_or(20) as usize;
+            let groups = crate::modules::file::find_duplicates_all(threshold, limit).await?;
             Ok(json!(groups).to_string())
         }
         "clean_memory" => {

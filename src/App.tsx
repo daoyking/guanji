@@ -2,6 +2,7 @@ import { useState } from 'react';
 import Sidebar from './components/Sidebar';
 import Dashboard from './pages/Dashboard';
 import Files from './pages/Files';
+import Duplicates from './pages/Duplicates';
 import Processes from './pages/Processes';
 import Apps from './pages/Apps';
 import Models from './pages/Models';
@@ -14,7 +15,7 @@ import Settings from './pages/Settings';
 import AgentChat from './pages/AgentChat';
 import { useEffect } from 'react';
 
-type Page = 'agent' | 'dashboard' | 'files' | 'processes' | 'apps' | 'models' | 'tasks' | 'services' | 'clipboard' | 'memories' | 'notifications' | 'settings';
+type Page = 'agent' | 'dashboard' | 'files' | 'duplicates' | 'processes' | 'apps' | 'models' | 'tasks' | 'services' | 'clipboard' | 'memories' | 'notifications' | 'settings';
 
 export default function App() {
   const [currentPage, setCurrentPage] = useState<Page>('agent');
@@ -40,6 +41,7 @@ export default function App() {
       case 'agent': return <AgentChat />;
       case 'dashboard': return <Dashboard />;
       case 'files': return <Files />;
+      case 'duplicates': return <Duplicates />;
       case 'processes': return <Processes />;
       case 'apps': return <Apps />;
       case 'models': return <Models />;

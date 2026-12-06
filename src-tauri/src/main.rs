@@ -25,6 +25,7 @@ fn main() {
             modules::file::clean_temp_files,
             modules::file::scan_downloads,
             modules::file::find_duplicates,
+            modules::file::find_duplicates_all,
             modules::file::file_get_config,
             modules::file::file_set_scan_dirs,
             modules::file::file_set_ignore_dirs,

@@ -57,7 +57,7 @@ const SUGGESTIONS = [
 
 const TOOL_LABELS: Record<string, string> = {
   get_system_info: '系统信息', list_processes: '进程列表', list_large_files: '大文件扫描',
-  scan_downloads: '下载目录扫描', find_duplicates: '重复文件', clean_temp_files: '清理临时文件',
+  scan_downloads: '下载目录扫描', find_duplicates: '重复文件', find_duplicates_all: '全盘重复扫描', clean_temp_files: '清理临时文件',
   list_services: '服务列表', probe_service: '服务探测', run_all_probes: '全部服务探测',
   clip_list: '剪贴板', list_tasks: '定时任务', add_task: '创建任务',
   mem_list: '记忆列表', mem_add: '记忆存储', mem_search: '记忆搜索', notify: '桌面通知',

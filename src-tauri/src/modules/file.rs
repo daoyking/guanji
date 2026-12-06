@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -449,46 +450,167 @@ pub async fn clean_temp_files() -> Result<serde_json::Value, String> {
     }))
 }
 
-/// Find duplicate files by size in given paths
+/// 内容指纹：FNV-1a 64 位哈希。纯标准库实现，零新依赖。
+/// 分块读取避免大文件占用内存，块内按字节累加。
+fn file_fingerprint(path: &Path) -> std::io::Result<u64> {
+    const OFFSET: u64 = 0xcbf29ce484222325;
+    const PRIME: u64 = 0x100000001b3;
+    let mut f = fs::File::open(path)?;
+    let mut hash = OFFSET;
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 { break; }
+        for byte in &buf[..n] {
+            hash ^= *byte as u64;
+            hash = hash.wrapping_mul(PRIME);
+        }
+    }
+    Ok(hash)
+}
+
+/// 快速采样指纹：只读文件头/尾/中间各 16KB，用于第一遍筛掉绝大多数不同文件，
+/// 避免对全盘每个文件都做全量哈希。返回 (size, quick_hash)。
+fn quick_fingerprint(path: &Path) -> std::io::Result<(u64, u64)> {
+    const OFFSET: u64 = 0xcbf29ce484222325;
+    const PRIME: u64 = 0x100000001b3;
+    let meta = fs::metadata(path)?;
+    let size = meta.len();
+    let mut f = fs::File::open(path)?;
+    let mut hash = OFFSET ^ size;
+    let sample = 16 * 1024usize;
+    let mut buf = vec![0u8; sample];
+    let feed = |hash: &mut u64, data: &[u8]| {
+        for byte in data {
+            *hash ^= *byte as u64;
+            *hash = hash.wrapping_mul(PRIME);
+        }
+    };
+    // 头部
+    let n = f.read(&mut buf)?;
+    feed(&mut hash, &buf[..n]);
+    // 尾部（文件够大时）
+    if size > sample as u64 {
+        f.seek(SeekFrom::End(-(sample as i64)))?;
+        let n = f.read(&mut buf)?;
+        feed(&mut hash, &buf[..n]);
+    }
+    // 中部（文件 > 3 倍采样区时）
+    if size > sample as u64 * 3 {
+        f.seek(SeekFrom::Start(size / 2))?;
+        let n = f.read(&mut buf)?;
+        feed(&mut hash, &buf[..n]);
+    }
+    Ok((size, hash))
+}
+
+/// 判断一组文件是否真正重复：先按 (size, 采样指纹) 粗分组，组内再做全量哈希确认。
+/// 返回按浪费空间降序排列的重复组（每组 ≥2 个文件）。
+fn group_duplicates(files: Vec<FileEntry>) -> Vec<Vec<FileEntry>> {
+    use std::collections::HashMap;
+    // 第一遍：采样指纹粗分组（只排除明显不同的文件）
+    let mut quick: HashMap<(u64, u64), Vec<FileEntry>> = HashMap::new();
+    for f in files {
+        let p = PathBuf::from(&f.path);
+        match quick_fingerprint(&p) {
+            Ok(key) => quick.entry(key).or_default().push(f),
+            Err(_) => continue, // 读不到的文件跳过
+        }
+    }
+    // 第二遍：粗分组内做全量哈希确认，杜绝采样碰撞导致的误报
+    let mut final_groups: HashMap<u64, Vec<FileEntry>> = HashMap::new();
+    for (_, candidates) in quick {
+        if candidates.len() < 2 { continue; }
+        let mut hashed: HashMap<u64, Vec<FileEntry>> = HashMap::new();
+        for f in candidates {
+            match file_fingerprint(&PathBuf::from(&f.path)) {
+                Ok(h) => hashed.entry(h).or_default().push(f),
+                Err(_) => continue,
+            }
+        }
+        for (h, group) in hashed {
+            if group.len() > 1 { final_groups.insert(h, group); }
+        }
+    }
+    let mut groups: Vec<Vec<FileEntry>> = final_groups.into_values().collect();
+    groups.sort_by(|a, b| {
+        let wa = (a.len() - 1) as f64 * a[0].size_mb;
+        let wb = (b.len() - 1) as f64 * b[0].size_mb;
+        wb.partial_cmp(&wa).unwrap()
+    });
+    groups
+}
+
+fn entry_from_path(path: &Path, size: u64) -> FileEntry {
+    FileEntry {
+        path: path.to_string_lossy().to_string(),
+        name: path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+        size_mb: size as f64 / MB as f64,
+        modified: fs::metadata(path)
+            .and_then(|m| m.modified())
+            .map(|t| format!("{:?}", t))
+            .unwrap_or_default(),
+    }
+}
+
+/// 在指定路径查找真正的内容重复文件（全量哈希确认，非仅按大小）。
 #[tauri::command]
 pub async fn find_duplicates(paths: Vec<String>) -> Result<Vec<Vec<FileEntry>>, String> {
     let ignores = read_list(KEY_IGNORE_DIRS, default_ignore_dirs());
-    let mut size_map: std::collections::HashMap<u64, Vec<(String, String)>> = std::collections::HashMap::new();
+    let mut candidates: Vec<FileEntry> = Vec::new();
     for path_str in paths {
         let path = PathBuf::from(expand_tilde(&path_str));
-        if path.exists() && path.is_dir() {
-            let mut stack = vec![path.clone()];
-            while let Some(current) = stack.pop() {
-                if is_ignored(&current, &ignores) { continue; }
-                if let Ok(entries) = fs::read_dir(&current) {
-                    for entry in entries.flatten() {
-                        let p = entry.path();
-                        if p.is_dir() {
-                            if !is_ignored(&p, &ignores) && current.components().count() < 5 {
-                                stack.push(p.clone());
-                            }
-                        } else if let Ok(meta) = fs::metadata(&p) {
-                            size_map.entry(meta.len()).or_default()
-                                .push((meta.len().to_string(), p.to_string_lossy().to_string()));
+        if !path.exists() || !path.is_dir() { continue; }
+        let mut stack = vec![path.clone()];
+        while let Some(current) = stack.pop() {
+            if is_ignored(&current, &ignores) { continue; }
+            if let Ok(entries) = fs::read_dir(&current) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_dir() {
+                        if !is_ignored(&p, &ignores) && current.components().count() < 8 {
+                            stack.push(p.clone());
+                        }
+                    } else if let Ok(meta) = fs::metadata(&p) {
+                        if meta.len() >= 1024 { // 跳过极小的文件（哈希开销 > 收益）
+                            candidates.push(entry_from_path(&p, meta.len()));
                         }
                     }
                 }
             }
         }
     }
-    let mut groups: Vec<Vec<FileEntry>> = size_map.into_iter()
-        .filter(|(_, v)| v.len() > 1)
-        .map(|(_, files)| files.iter().map(|(size_str, path)| {
-            let size_mb = size_str.parse::<f64>().unwrap_or(0.0) / MB as f64;
-            FileEntry {
-                path: path.clone(),
-                name: Path::new(path).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default(),
-                size_mb,
-                modified: "".to_string(),
-            }
-        }).collect())
-        .collect();
-    groups.sort_by(|a, b| b[0].size_mb.partial_cmp(&a[0].size_mb).unwrap());
+    Ok(group_duplicates(candidates))
+}
+
+/// 全盘扫描重复文件：Spotlight 找大文件 → 采样指纹粗分 → 全量哈希确认。
+/// threshold_mb 过滤小文件（默认 10MB 以上才有清理意义），limit 限制返回组数。
+#[tauri::command]
+pub async fn find_duplicates_all(threshold_mb: f64, limit: usize) -> Result<Vec<Vec<FileEntry>>, String> {
+    let threshold = (threshold_mb * MB as f64) as u64;
+    if threshold == 0 { return Err("阈值必须大于 0 MB".into()); }
+    let ignores = read_list(KEY_IGNORE_DIRS, default_ignore_dirs());
+    let query = format!("kMDItemFSSize > {}", threshold);
+    let out = tokio::process::Command::new("/usr/bin/mdfind")
+        .arg(&query)
+        .output()
+        .await
+        .map_err(|e| format!("无法调用 Spotlight 扫描: {}", e))?;
+    if !out.status.success() {
+        return Err("Spotlight 扫描失败，请改用指定目录扫描".into());
+    }
+    let mut candidates: Vec<FileEntry> = Vec::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let path = PathBuf::from(line.trim());
+        if !path.is_file() { continue; }
+        if spotlight_path_excluded(&path) { continue; }
+        if is_ignored(&path, &ignores) { continue; }
+        let size = match fs::metadata(&path) { Ok(m) => m.len(), Err(_) => continue };
+        if size < threshold { continue; }
+        candidates.push(entry_from_path(&path, size));
+    }
+    let mut groups = group_duplicates(candidates);
+    groups.truncate(limit);
     Ok(groups)
 }
 
@@ -540,6 +662,59 @@ mod tests {
     #[test]
     fn empty_ignores_ignore_nothing() {
         assert!(!is_ignored(Path::new("/anything"), &[]));
+    }
+
+    #[test]
+    fn content_fingerprint_detects_identical_and_differs_on_content() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("guanji_dup_test_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.bin");
+        let b = dir.join("b.bin");
+        let c = dir.join("c.bin");
+        let data = b"identical content across two files";
+        fs::write(&a, data).unwrap();
+        fs::write(&b, data).unwrap();
+        fs::write(&c, b"different content entirely!!!!").unwrap();
+        assert_eq!(file_fingerprint(&a).unwrap(), file_fingerprint(&b).unwrap());
+        assert_ne!(file_fingerprint(&a).unwrap(), file_fingerprint(&c).unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quick_fingerprint_matches_content_for_identical_files() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("guanji_quick_test_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.bin");
+        let b = dir.join("b.bin");
+        let payload: Vec<u8> = (0..100_000).map(|i| (i % 251) as u8).collect();
+        fs::write(&a, &payload).unwrap();
+        fs::write(&b, &payload).unwrap();
+        assert_eq!(quick_fingerprint(&a).unwrap(), quick_fingerprint(&b).unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn group_duplicates_only_returns_same_content_groups() {
+        let base = std::env::temp_dir().join(format!("guanji_group_test_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&base).unwrap();
+        let p1 = base.join("1.bin");
+        let p2 = base.join("2.bin");
+        let p3 = base.join("3.bin");
+        fs::write(&p1, b"same bytes here").unwrap();
+        fs::write(&p2, b"same bytes here").unwrap();
+        fs::write(&p3, b"other bytes!!!").unwrap();
+        let files = [&p1, &p2, &p3].iter().map(|p| FileEntry {
+            path: p.to_string_lossy().to_string(),
+            name: p.file_name().unwrap().to_string_lossy().to_string(),
+            size_mb: 15.0 / MB as f64,
+            modified: String::new(),
+        }).collect();
+        let groups = group_duplicates(files);
+        assert_eq!(groups.len(), 1, "只有内容相同的两个文件成组");
+        assert_eq!(groups[0].len(), 2);
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
