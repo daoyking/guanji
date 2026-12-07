@@ -41,6 +41,9 @@ fn main() {
             modules::startup::enable_startup_item,
             modules::privacy::scan_privacy_items,
             modules::privacy::clean_privacy_items,
+            // Item-level AI explanation
+            modules::explain::explain_item_ai,
+            modules::explain::explain_item_context,
             // Application manager
             modules::apps::list_installed_apps,
             modules::apps::launch_app,

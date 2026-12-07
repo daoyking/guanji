@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import ItemInsight from '../components/ItemInsight';
 
 interface CleanItem {
   id: string;
@@ -254,6 +255,7 @@ export default function DeepClean() {
                       )}
                     </div>
                   )}
+                  <ItemInsight kind="clean" id={item.id} label={item.name} compact />
                 </div>
                 <div className="text-right shrink-0">
                   <p className="font-semibold text-gray-900 dark:text-white">{formatSize(item.size_bytes)}</p>

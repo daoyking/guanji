@@ -15,6 +15,7 @@ pub mod apps;
 pub mod cleaner;
 pub mod startup;
 pub mod privacy;
+pub mod explain;
 
 use std::fs;
 use std::path::Path;

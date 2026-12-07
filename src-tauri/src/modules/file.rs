@@ -453,14 +453,6 @@ fn temp_cache_targets() -> Vec<PathBuf> {
     targets
 }
 
-/// 预估缓存清理可释放的字节数（不执行删除），用于阈值判断。
-pub fn estimate_temp_cache_bytes() -> u64 {
-    temp_cache_targets().iter()
-        .filter(|p| p.exists() && p.is_dir())
-        .filter_map(|p| dir_size(p).ok())
-        .sum()
-}
-
 #[tauri::command]
 pub async fn clean_temp_files() -> Result<serde_json::Value, String> {
     let mut freed_bytes = 0u64;

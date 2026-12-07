@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import ItemInsight from '../components/ItemInsight';
 
 interface PrivacyItem {
   id: string;
@@ -124,16 +125,17 @@ export default function Privacy() {
 
       <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 divide-y divide-gray-100 dark:divide-gray-700">
         {items.map((item) => (
-          <label
+          <div
             key={item.id}
-            className="flex items-start gap-3 p-4 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/40"
+            className="flex items-start gap-3 p-4 hover:bg-gray-50 dark:hover:bg-gray-700/40"
           >
             <input
               type="checkbox"
               checked={selected.has(item.id)}
               disabled={!item.exists}
               onChange={() => toggle(item.id)}
-              className="mt-1 h-4 w-4 text-blue-600 rounded border-gray-300 dark:border-gray-600 bg-transparent"
+              aria-label={`选择 ${item.name}`}
+              className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-blue-600"
             />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 flex-wrap">
@@ -148,12 +150,12 @@ export default function Privacy() {
                 )}
               </div>
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                {item.entry_count} 条 · {formatSize(item.size_bytes)}
+                {item.entry_count} 条 · {formatSize(item.size_bytes)} · {item.detail}
               </p>
-              <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5 break-all">{item.path}</p>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">{item.detail}</p>
+              <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5 break-all" title={item.path}>{item.path}</p>
+              <ItemInsight kind="privacy" id={item.id} label={item.name} compact />
             </div>
-          </label>
+          </div>
         ))}
       </div>
 

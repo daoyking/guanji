@@ -85,7 +85,7 @@ const MODEL_PREF_KEY: &str = "agent_model";
 const DEFAULT_REF: &str = "ollama::qwen2.5-coder:7b";
 
 /// 模型引用格式：`provider_id::model_name`。无 `::` 的旧值视为本地 Ollama（向后兼容）。
-fn parse_model_ref(s: &str) -> (String, String) {
+pub(crate) fn parse_model_ref(s: &str) -> (String, String) {
     if let Some((p, m)) = s.split_once("::") {
         (p.to_string(), m.to_string())
     } else {
@@ -98,7 +98,7 @@ fn make_ref(provider_id: &str, model: &str) -> String {
 }
 
 /// 当前 Agent 使用的完整模型引用（含 provider 前缀）
-fn model_ref() -> String {
+pub(crate) fn model_ref() -> String {
     let stored = std::thread::spawn(|| {
         with_db(|conn| {
             conn.query_row(
@@ -123,7 +123,7 @@ fn agent_model() -> String {
 }
 
 /// 读取 provider 配置（本地 Ollama 用占位，云 provider 从库里取）
-fn resolve_provider(provider_id: &str) -> Result<Provider, String> {
+pub(crate) fn resolve_provider(provider_id: &str) -> Result<Provider, String> {
     if provider_id == LOCAL_PROVIDER_ID {
         return Ok(Provider {
             id: LOCAL_PROVIDER_ID.to_string(),
@@ -225,6 +225,10 @@ fn tools_schema() -> Vec<Value> {
         })),
         tool("list_operations", "查看操作历史：清理/卸载/删除记录及累计释放量。用户问「我清过什么」「清理了多少」「最近删了啥」时用", json!({
             "limit": {"type":"integer","description":"可选：返回条数，默认50"}
+        })),
+        tool("explain_item", "解读单个条目「是什么 / 占多少 / 删了有什么影响」。返回该条目的本机实测事实（服务标识、路径、大小、风险、用途推断等），由你据此用中文组织解读，禁止编造事实里没有的数字或用途。用户问「这个 node 是什么」「这个启动项能关吗」「某个大文件删了有影响吗」时用。kind 取值 startup/clean/privacy/file，id 为对应扫描结果里的 label 或 id（file 用绝对路径）", json!({
+            "kind": {"type":"string","description":"条目类型：startup / clean / privacy / file"},
+            "id": {"type":"string","description":"条目标识：startup 用 label，clean/privacy 用 id，file 用绝对路径"}
         })),
         tool("storage_tree", "全盘扫描并按目录聚合占用空间，返回占用最大的目录排行。用户问「磁盘都被什么占了」「哪个文件夹最大」「空间去哪了」时用", json!({
             "threshold_mb": {"type":"number","description":"可选：只看大于该值的文件，默认100MB"},
@@ -417,6 +421,7 @@ fn system_prompt(successes: &[String], failures: &[String]) -> String {
 - 用户问「有什么能清理的 / 哪些缓存占空间 / 深度清理」时，先用 scan_clean_items 只读扫描并按真实大小列出候选；用户明确要清理时，再用 apply_clean_items 传入扫描结果里的 ID 执行，确认框由用户决定。绝不使用未出现在扫描结果里的 ID。
 - 用户问「有哪些启动项 / 开机自启 / 哪个能关」时，先用 list_startup_items 只读扫描；用户明确要禁用时，再用 disable_startup_item 传扫描结果里的 label，确认框由用户决定，恢复用 enable_startup_item。系统关键项不可禁用，不要尝试绕过。
 - 用户问「隐私痕迹 / 最近使用的文件 / 剪贴板历史」时，先用 scan_privacy_items 只读扫描；用户明确要清理时，再用 clean_privacy_items 传扫描结果里的 ID。回答时必须说明：不删除原文件，浏览器 Cookie/历史未覆盖。
+- 用户指着一个具体条目问「这是什么 / 有什么用 / 删了有影响吗 / 这个能关吗」时，用 explain_item 取该条目的本机实测事实（startup 用 label，clean/privacy 用 id，file 用绝对路径），再基于返回的事实作答：它只给事实、不替你下结论，你需要自己组织成三段（是什么 / 占用与来源 / 删除或禁用的影响与建议）。**事实里没有的大小、用途、后果一律不能编造**；fact 不足就说无法从本机信息确认。
 - 需要真正执行系统操作时用 run_command（危险命令会被自动拦截，可放心尝试）。
 - 文件删除、清理类操作前先扫描确认，再执行，并在回答中说清楚做了什么。
 - **只能报告工具返回结果里真实存在的数字。例如 clean_memory 返回的 freeing_mb/freed_mb 是多少就说多少；工具没返回内存或磁盘数字，就绝不能自己编造「释放了 XXX MB 内存 / XXX MB 磁盘」。宁可只说「已整理完成」，也不可虚构数据。**
@@ -876,6 +881,12 @@ async fn execute_tool(app: &AppHandle, name: &str, args: &Value) -> Result<Strin
             let list = crate::db::list_operations(limit).await?;
             let summary = crate::db::operations_summary().await?;
             Ok(json!({"operations": list, "summary": summary}).to_string())
+        }
+        "explain_item" => {
+            let kind = args["kind"].as_str().unwrap_or("").to_string();
+            let id = args["id"].as_str().unwrap_or("").to_string();
+            let ctx = crate::modules::explain::explain_item_context(kind, id)?;
+            Ok(json!(ctx).to_string())
         }
         "storage_tree" => {
             let threshold = args["threshold_mb"].as_f64().unwrap_or(100.0);
@@ -1479,6 +1490,24 @@ pub async fn agent_set_model(model: String) -> Result<ModelProbe, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explain_item_tool_is_registered_with_antifabrication_prompt() {
+        let schema = tools_schema();
+        assert!(schema.iter().any(|t| t["function"]["name"] == "explain_item"),
+            "explain_item 必须出现在工具 schema 中");
+        let spec = schema.iter().find(|t| t["function"]["name"] == "explain_item").unwrap();
+        let params = spec["function"]["parameters"].to_string();
+        assert!(params.contains("kind") && params.contains("id"));
+        let prompt = system_prompt(&[], &[]);
+        assert!(prompt.contains("explain_item"));
+        assert!(prompt.contains("禁止编造事实里没有的数字或用途"));
+    }
+
+    #[test]
+    fn explain_item_context_rejects_unknown_kind() {
+        assert!(crate::modules::explain::explain_item_context("nonsense".into(), "x".into()).is_err());
+    }
 
     #[test]
     fn format_multiple_results_includes_all_tools() {

@@ -3,64 +3,117 @@ interface SidebarProps {
   onPageChange: (page: string) => void;
 }
 
-const navItems = [
-  { id: 'agent', label: 'AI 管家', icon: '✨', featured: true },
-  { id: 'dashboard', label: '概览', icon: '📊' },
-  { id: 'files', label: '文件管家', icon: '📂' },
-  { id: 'duplicates', label: '重复文件', icon: '🗂️' },
-  { id: 'deepclean', label: '深度清理', icon: '🧹' },
-  { id: 'startup', label: '启动项管理', icon: '🚀' },
-  { id: 'privacy', label: '隐私清理', icon: '🕶️' },
-  { id: 'storage', label: '空间分析', icon: '🗺️' },
-  { id: 'history', label: '操作历史', icon: '📜' },
-  { id: 'processes', label: '进程管家', icon: '⚙️' },
-  { id: 'apps', label: '应用管家', icon: '📱' },
-  { id: 'models', label: '模型管家', icon: '🤖' },
-  { id: 'services', label: '服务管家', icon: '🔗' },
-  { id: 'clipboard', label: '剪贴板管家', icon: '📋' },
-  { id: 'memories', label: '记忆系统', icon: '🧠' },
-  { id: 'notifications', label: '推送中心', icon: '📬' },
-  { id: 'tasks', label: '定时任务', icon: '⏰' },
-  { id: 'settings', label: '设置', icon: '🔧' },
+interface NavItem {
+  id: string;
+  label: string;
+  icon: string;
+  featured?: boolean;
+}
+
+const navGroups: { title: string; items: NavItem[] }[] = [
+  {
+    title: '智能助手',
+    items: [
+      { id: 'agent', label: 'AI 管家', icon: '✨', featured: true },
+      { id: 'memories', label: '记忆系统', icon: '🧠' },
+      { id: 'tasks', label: '定时任务', icon: '⏰' },
+      { id: 'notifications', label: '推送中心', icon: '📬' },
+    ],
+  },
+  {
+    title: '空间与文件',
+    items: [
+      { id: 'dashboard', label: '概览', icon: '📊' },
+      { id: 'files', label: '文件管家', icon: '📂' },
+      { id: 'duplicates', label: '重复文件', icon: '🗂️' },
+      { id: 'deepclean', label: '深度清理', icon: '🧹' },
+      { id: 'storage', label: '空间分析', icon: '🗺️' },
+    ],
+  },
+  {
+    title: '系统维护',
+    items: [
+      { id: 'startup', label: '启动项管理', icon: '🚀' },
+      { id: 'privacy', label: '隐私清理', icon: '🕶️' },
+      { id: 'processes', label: '进程管家', icon: '⚙️' },
+      { id: 'apps', label: '应用管家', icon: '📱' },
+      { id: 'services', label: '服务管家', icon: '🔗' },
+    ],
+  },
+  {
+    title: '记录与配置',
+    items: [
+      { id: 'history', label: '操作历史', icon: '📜' },
+      { id: 'clipboard', label: '剪贴板管家', icon: '📋' },
+      { id: 'models', label: '模型管家', icon: '🤖' },
+      { id: 'settings', label: '设置', icon: '🔧' },
+    ],
+  },
 ];
+
+function BrandMark() {
+  return (
+    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 shadow-sm shadow-indigo-500/30">
+      <svg viewBox="0 0 24 24" className="h-5 w-5 text-white" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 3v9l6.4 6.4" />
+      </svg>
+    </div>
+  );
+}
 
 export default function Sidebar({ currentPage, onPageChange }: SidebarProps) {
   return (
-    <aside className="w-56 shrink-0 flex flex-col bg-white dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700">
-      {/* Logo */}
-      <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
-        <h1 className="text-xl font-bold text-gray-900 dark:text-white">管家</h1>
-        <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">你的个人电脑管家</p>
+    <aside className="flex w-56 shrink-0 flex-col border-r border-gray-200/80 bg-white dark:border-gray-700/70 dark:bg-gray-800">
+      {/* 品牌区 */}
+      <div className="flex items-center gap-2.5 border-b border-gray-200/80 px-4 py-4 dark:border-gray-700/70">
+        <BrandMark />
+        <div className="min-w-0">
+          <h1 className="truncate text-[17px] font-semibold leading-tight tracking-tight text-gray-900 dark:text-white">管家</h1>
+          <p className="mt-0.5 truncate text-[11px] leading-tight text-gray-400 dark:text-gray-500">看清 · 理解 · 再动手</p>
+        </div>
       </div>
 
-      {/* Navigation */}
-      <nav className="flex-1 px-3 py-4 space-y-1">
-        {navItems.map((item, idx) => (
-          <div key={item.id}>
-            {'featured' in item && item.featured && idx > 0 && (
-              <div className="my-2 border-t border-gray-200 dark:border-gray-700" />
-            )}
-            <button
-              onClick={() => onPageChange(item.id)}
-              className={`flex w-full items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                currentPage === item.id
-                  ? 'bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400'
-                  : 'text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700'
-              } ${'featured' in item && item.featured ? 'ring-1 ring-blue-200 dark:ring-blue-800' : ''}`}
-            >
-              <span className="text-lg">{item.icon}</span>
-              {item.label}
-              {'featured' in item && item.featured && (
-                <span className="ml-auto text-[9px] px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400">NEW</span>
-              )}
-            </button>
+      {/* 分组导航 */}
+      <nav className="flex-1 overflow-y-auto px-2.5 py-2">
+        {navGroups.map((group) => (
+          <div key={group.title} className="mb-1">
+            <p className="px-2.5 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-gray-400 dark:text-gray-500">
+              {group.title}
+            </p>
+            <div className="space-y-0.5">
+              {group.items.map((item) => {
+                const active = currentPage === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => onPageChange(item.id)}
+                    className={`relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors ${
+                      active
+                        ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-900/25 dark:text-indigo-300'
+                        : 'text-gray-600 hover:bg-gray-100/80 dark:text-gray-400 dark:hover:bg-gray-700/50'
+                    } ${item.featured ? 'ring-1 ring-inset ring-indigo-200 dark:ring-indigo-800/70' : ''}`}
+                  >
+                    {active && (
+                      <span className="absolute left-0 top-1/2 h-5 -translate-y-1/2 rounded-r-full bg-indigo-500 dark:bg-indigo-400" style={{ width: 3 }} />
+                    )}
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center text-[15px] leading-none" aria-hidden>{item.icon}</span>
+                    <span className="truncate">{item.label}</span>
+                    {item.featured && (
+                      <span className="ml-auto shrink-0 rounded bg-indigo-100 px-1.5 py-0.5 text-[9px] font-semibold tracking-wide text-indigo-600 dark:bg-indigo-900/50 dark:text-indigo-300">AI</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         ))}
       </nav>
 
-      {/* Footer */}
-      <div className="px-4 py-3 border-t border-gray-200 dark:border-gray-700">
-        <p className="text-xs text-gray-400 dark:text-gray-500 text-center">v0.21.0 · α</p>
+      {/* 页脚 */}
+      <div className="flex items-center gap-2 border-t border-gray-200/80 px-4 py-3 dark:border-gray-700/70">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" title="本地运行" />
+        <p className="text-[11px] text-gray-400 dark:text-gray-500">v0.22.0 · Alpha</p>
       </div>
     </aside>
   );

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
+import ItemInsight from '../components/ItemInsight';
 
 interface FileScanConfig {
   scan_dirs: string[];
@@ -381,17 +382,18 @@ export default function Files() {
           <>
             <div className="space-y-2">
               {largeFiles.map((file, idx) => (
-                <div key={idx} className={`flex items-center gap-3 p-3 rounded-lg ${selected.has(file.path) ? 'bg-blue-50 dark:bg-blue-900/20' : 'bg-gray-50 dark:bg-gray-700'}`}>
+                <div key={idx} className={`flex items-start gap-3 p-3 rounded-lg ${selected.has(file.path) ? 'bg-blue-50 dark:bg-blue-900/20' : 'bg-gray-50 dark:bg-gray-700'}`}>
                   <input
                     type="checkbox"
                     checked={selected.has(file.path)}
                     onChange={() => toggleSelect(file.path)}
-                    className="w-4 h-4 accent-blue-600 cursor-pointer shrink-0"
+                    className="mt-1 w-4 h-4 accent-blue-600 cursor-pointer shrink-0"
                     title="选择此文件"
                   />
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{file.name}</p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{file.path}</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 truncate" title={file.path}>{file.path}</p>
+                    <ItemInsight kind="file" id={file.path} label={file.name} compact />
                   </div>
                   <span className="px-3 py-1 bg-yellow-100 dark:bg-yellow-900/30 text-yellow-700 dark:text-yellow-400 rounded-full text-sm font-medium shrink-0">
                     {file.size_mb.toFixed(1)} MB
