@@ -34,6 +34,12 @@ fn main() {
             // Deep cleanup rules
             modules::cleaner::scan_clean_items,
             modules::cleaner::apply_clean_items,
+            // Startup items + privacy cleanup
+            modules::startup::list_startup_items,
+            modules::startup::disable_startup_item,
+            modules::startup::enable_startup_item,
+            modules::privacy::scan_privacy_items,
+            modules::privacy::clean_privacy_items,
             // Application manager
             modules::apps::list_installed_apps,
             modules::apps::launch_app,

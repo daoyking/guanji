@@ -13,6 +13,8 @@ pub mod chat;
 pub mod provider;
 pub mod apps;
 pub mod cleaner;
+pub mod startup;
+pub mod privacy;
 
 use std::fs;
 use std::path::Path;

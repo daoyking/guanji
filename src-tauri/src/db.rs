@@ -250,6 +250,9 @@ pub mod operation_actions {
     pub const CLEAN_APP_DATA: &str = "clean_app_data";
     pub const CLEAN_MEMORY: &str = "clean_memory";
     pub const DEEP_CLEAN: &str = "deep_clean";
+    pub const STARTUP_DISABLE: &str = "startup_disable";
+    pub const STARTUP_ENABLE: &str = "startup_enable";
+    pub const PRIVACY_CLEAN: &str = "privacy_clean";
 }
 
 /// 把 action 映射成中文短标签，供前端展示兜底（前端也可自行覆盖）。
@@ -261,6 +264,9 @@ pub fn operation_label(action: &str) -> &'static str {
         operation_actions::CLEAN_APP_DATA => "清理应用数据",
         operation_actions::CLEAN_MEMORY => "整理内存",
         operation_actions::DEEP_CLEAN => "深度清理",
+        operation_actions::STARTUP_DISABLE => "禁用启动项",
+        operation_actions::STARTUP_ENABLE => "恢复启动项",
+        operation_actions::PRIVACY_CLEAN => "隐私清理",
         _ => "其他操作",
     }
 }
@@ -350,6 +356,9 @@ mod tests {
         assert_eq!(operation_label("uninstall_app"), "卸载应用");
         assert_eq!(operation_label("clean_memory"), "整理内存");
         assert_eq!(operation_label("deep_clean"), "深度清理");
+        assert_eq!(operation_label("startup_disable"), "禁用启动项");
+        assert_eq!(operation_label("startup_enable"), "恢复启动项");
+        assert_eq!(operation_label("privacy_clean"), "隐私清理");
         assert_eq!(operation_label("unknown_action"), "其他操作");
     }
 }

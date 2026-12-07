@@ -188,6 +188,17 @@ fn tools_schema() -> Vec<Value> {
         tool("apply_clean_items", "按 ID 执行深度清理（缓存移到废纸篓，可恢复，需用户确认）。ID 来自 scan_clean_items 的结果，可一次传多个", json!({
             "ids": {"type":"array","items":{"type":"string"},"description":"要清理的项目 ID 数组"}
         })),
+        tool("list_startup_items", "只读扫描 macOS 启动项（LaunchAgents/LaunchDaemons），返回 label、路径、启用状态与风险级别，不修改任何设置", json!({})),
+        tool("disable_startup_item", "禁用指定启动项：先 launchctl bootout，再把 plist 移到废纸篓，可恢复，需用户确认。系统关键项会被拒绝", json!({
+            "label": {"type":"string","description":"来自 list_startup_items 的 label"}
+        })),
+        tool("enable_startup_item", "恢复已禁用的启动项：从废纸篓移回原目录并重新加载，需用户确认", json!({
+            "label": {"type":"string","description":"已禁用条目的 label"}
+        })),
+        tool("scan_privacy_items", "只读扫描隐私痕迹（Finder 最近使用项目、管家剪贴板历史），返回条目数与实测占用，不删除任何文件。浏览器 Cookie/历史不在范围内", json!({})),
+        tool("clean_privacy_items", "清理隐私痕迹（Finder 最近项目移到废纸篓、剪贴板未固定条目删除），不删除原文件，需用户确认", json!({
+            "ids": {"type":"array","items":{"type":"string"},"description":"来自 scan_privacy_items 的 ID"}
+        })),
         tool("list_services", "列出本地服务及其健康状态（Ollama、OrcaRouter、Chroma、SearXNG）", json!({})),
         tool("probe_service", "探测单个服务的健康状态", json!({
             "service_id": {"type":"string","description":"服务ID：ollama/orcarouter/chroma/searxng"}
@@ -404,6 +415,8 @@ fn system_prompt(successes: &[String], failures: &[String]) -> String {
 - 用户要「清理内存 / 整理内存」时，用 clean_memory：它不删文件、无不可逆损失，会自动执行，直接调用即可，不要问用户。
 - 用户要「清理缓存 / 清理磁盘 / 删除临时文件」时，用 clean_temp_files 或删除类命令：这会删文件，可能弹出确认框，由用户决定是否执行。
 - 用户问「有什么能清理的 / 哪些缓存占空间 / 深度清理」时，先用 scan_clean_items 只读扫描并按真实大小列出候选；用户明确要清理时，再用 apply_clean_items 传入扫描结果里的 ID 执行，确认框由用户决定。绝不使用未出现在扫描结果里的 ID。
+- 用户问「有哪些启动项 / 开机自启 / 哪个能关」时，先用 list_startup_items 只读扫描；用户明确要禁用时，再用 disable_startup_item 传扫描结果里的 label，确认框由用户决定，恢复用 enable_startup_item。系统关键项不可禁用，不要尝试绕过。
+- 用户问「隐私痕迹 / 最近使用的文件 / 剪贴板历史」时，先用 scan_privacy_items 只读扫描；用户明确要清理时，再用 clean_privacy_items 传扫描结果里的 ID。回答时必须说明：不删除原文件，浏览器 Cookie/历史未覆盖。
 - 需要真正执行系统操作时用 run_command（危险命令会被自动拦截，可放心尝试）。
 - 文件删除、清理类操作前先扫描确认，再执行，并在回答中说清楚做了什么。
 - **只能报告工具返回结果里真实存在的数字。例如 clean_memory 返回的 freeing_mb/freed_mb 是多少就说多少；工具没返回内存或磁盘数字，就绝不能自己编造「释放了 XXX MB 内存 / XXX MB 磁盘」。宁可只说「已整理完成」，也不可虚构数据。**
@@ -804,6 +817,12 @@ async fn execute_tool(app: &AppHandle, name: &str, args: &Value) -> Result<Strin
         "clean_temp_files" => Some("清理系统临时文件（磁盘删除）".to_string()),
         "apply_clean_items" => Some(format!("深度清理 {} 项（移到废纸篓，可恢复）",
             args["ids"].as_array().map(|a| a.len()).unwrap_or(1))),
+        "disable_startup_item" => Some(format!("禁用启动项「{}」（移废纸篓，可恢复）",
+            args["label"].as_str().unwrap_or(""))),
+        "enable_startup_item" => Some(format!("恢复启动项「{}」并重新加载",
+            args["label"].as_str().unwrap_or(""))),
+        "clean_privacy_items" => Some(format!("清理隐私痕迹 {} 项（不删除原文件）",
+            args["ids"].as_array().map(|a| a.len()).unwrap_or(1))),
         "clean_memory" => Some("整理系统内存".to_string()),
         _ => None,
     };
@@ -896,6 +915,32 @@ async fn execute_tool(app: &AppHandle, name: &str, args: &Value) -> Result<Strin
                 .unwrap_or_default();
             let res = crate::modules::cleaner::apply_clean_items(ids).await?;
             Ok(res.to_string())
+        }
+        "list_startup_items" => {
+            let items = crate::modules::startup::list_startup_items()?;
+            Ok(json!(items).to_string())
+        }
+        "disable_startup_item" => {
+            let label = args["label"].as_str().unwrap_or("").to_string();
+            let res = crate::modules::startup::disable_startup_item(label).await?;
+            Ok(res)
+        }
+        "enable_startup_item" => {
+            let label = args["label"].as_str().unwrap_or("").to_string();
+            let res = crate::modules::startup::enable_startup_item(label).await?;
+            Ok(res)
+        }
+        "scan_privacy_items" => {
+            let items = crate::modules::privacy::scan_privacy_items()?;
+            Ok(json!(items).to_string())
+        }
+        "clean_privacy_items" => {
+            let ids: Vec<String> = args["ids"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+            let res = crate::modules::privacy::clean_privacy_items(ids).await?;
+            Ok(res)
         }
         "list_services" => Ok(json!(crate::modules::service::list_services().await).to_string()),
         "probe_service" => {
@@ -1626,6 +1671,8 @@ mod tests {
         assert!(needs_confirm(AutoMode::Safe, "clean_temp_files"));
         assert!(needs_confirm(AutoMode::Safe, "apply_clean_items"));
         assert!(!needs_confirm(AutoMode::All, "apply_clean_items"));
+        assert!(needs_confirm(AutoMode::Safe, "disable_startup_item"));
+        assert!(needs_confirm(AutoMode::Safe, "clean_privacy_items"));
         assert!(needs_confirm(AutoMode::Safe, "run_command"));
         assert!(needs_confirm(AutoMode::Safe, "write_file"));
         assert!(needs_confirm(AutoMode::Safe, "delete_reminder"));

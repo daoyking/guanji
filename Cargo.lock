@@ -1683,6 +1683,7 @@ dependencies = [
  "chrono",
  "dirs 5.0.1",
  "lazy_static",
+ "plist",
  "reqwest 0.12.28",
  "rusqlite",
  "serde",
