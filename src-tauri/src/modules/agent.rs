@@ -184,6 +184,10 @@ fn tools_schema() -> Vec<Value> {
         })),
         tool("clean_memory", "整理系统内存：回收 inactive 缓存页释放内存，不会删除任何文件，无需确认直接执行", json!({})),
         tool("clean_temp_files", "清理磁盘上的系统临时文件（会删除文件，需用户确认）", json!({})),
+        tool("scan_clean_items", "只读扫描可深度清理的项目（浏览器/开发工具/AI 工具缓存等），返回实测占用大小，不删除任何文件。用户问「有什么能清理的」「哪些缓存占空间」时优先用这个", json!({})),
+        tool("apply_clean_items", "按 ID 执行深度清理（缓存移到废纸篓，可恢复，需用户确认）。ID 来自 scan_clean_items 的结果，可一次传多个", json!({
+            "ids": {"type":"array","items":{"type":"string"},"description":"要清理的项目 ID 数组"}
+        })),
         tool("list_services", "列出本地服务及其健康状态（Ollama、OrcaRouter、Chroma、SearXNG）", json!({})),
         tool("probe_service", "探测单个服务的健康状态", json!({
             "service_id": {"type":"string","description":"服务ID：ollama/orcarouter/chroma/searxng"}
@@ -399,6 +403,7 @@ fn system_prompt(successes: &[String], failures: &[String]) -> String {
 - 用户要「定闹钟/提醒我 X 分钟后」时，用 set_reminder。
 - 用户要「清理内存 / 整理内存」时，用 clean_memory：它不删文件、无不可逆损失，会自动执行，直接调用即可，不要问用户。
 - 用户要「清理缓存 / 清理磁盘 / 删除临时文件」时，用 clean_temp_files 或删除类命令：这会删文件，可能弹出确认框，由用户决定是否执行。
+- 用户问「有什么能清理的 / 哪些缓存占空间 / 深度清理」时，先用 scan_clean_items 只读扫描并按真实大小列出候选；用户明确要清理时，再用 apply_clean_items 传入扫描结果里的 ID 执行，确认框由用户决定。绝不使用未出现在扫描结果里的 ID。
 - 需要真正执行系统操作时用 run_command（危险命令会被自动拦截，可放心尝试）。
 - 文件删除、清理类操作前先扫描确认，再执行，并在回答中说清楚做了什么。
 - **只能报告工具返回结果里真实存在的数字。例如 clean_memory 返回的 freeing_mb/freed_mb 是多少就说多少；工具没返回内存或磁盘数字，就绝不能自己编造「释放了 XXX MB 内存 / XXX MB 磁盘」。宁可只说「已整理完成」，也不可虚构数据。**
@@ -797,6 +802,8 @@ async fn execute_tool(app: &AppHandle, name: &str, args: &Value) -> Result<Strin
             if args["append"].as_bool().unwrap_or(false) { "追加" } else { "覆盖" })),
         "delete_reminder" => Some(format!("删除提醒 #{}", args["id"].as_i64().unwrap_or(-1))),
         "clean_temp_files" => Some("清理系统临时文件（磁盘删除）".to_string()),
+        "apply_clean_items" => Some(format!("深度清理 {} 项（移到废纸篓，可恢复）",
+            args["ids"].as_array().map(|a| a.len()).unwrap_or(1))),
         "clean_memory" => Some("整理系统内存".to_string()),
         _ => None,
     };
@@ -876,6 +883,18 @@ async fn execute_tool(app: &AppHandle, name: &str, args: &Value) -> Result<Strin
         }
         "clean_temp_files" => {
             let res = crate::modules::file::clean_temp_files().await?;
+            Ok(res.to_string())
+        }
+        "scan_clean_items" => {
+            let res = crate::modules::cleaner::scan_clean_items()?;
+            Ok(json!(res).to_string())
+        }
+        "apply_clean_items" => {
+            let ids: Vec<String> = args["ids"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+            let res = crate::modules::cleaner::apply_clean_items(ids).await?;
             Ok(res.to_string())
         }
         "list_services" => Ok(json!(crate::modules::service::list_services().await).to_string()),
@@ -1605,6 +1624,8 @@ mod tests {
         // safe（默认）：内存整理自动放行，磁盘删除与危险操作仍需确认
         assert!(!needs_confirm(AutoMode::Safe, "clean_memory"));
         assert!(needs_confirm(AutoMode::Safe, "clean_temp_files"));
+        assert!(needs_confirm(AutoMode::Safe, "apply_clean_items"));
+        assert!(!needs_confirm(AutoMode::All, "apply_clean_items"));
         assert!(needs_confirm(AutoMode::Safe, "run_command"));
         assert!(needs_confirm(AutoMode::Safe, "write_file"));
         assert!(needs_confirm(AutoMode::Safe, "delete_reminder"));

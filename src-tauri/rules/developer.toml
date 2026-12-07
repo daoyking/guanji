@@ -1,0 +1,89 @@
+# 开发工具缓存与构建产物：删除后下次构建或下载会重新生成。
+
+[[rules]]
+id = "xcode-derived-data"
+name = "Xcode 编译中间产物"
+category = "developer"
+risk = "caution"
+description = "DerivedData 是编译缓存，下次构建会重建；首次编译会变慢"
+paths = ["~/Library/Developer/Xcode/DerivedData"]
+
+[[rules]]
+id = "ios-simulator-caches"
+name = "iOS 模拟器缓存"
+category = "developer"
+risk = "safe"
+description = "模拟器的临时缓存，不影响已安装的模拟器运行时"
+paths = ["~/Library/Developer/CoreSimulator/Caches"]
+
+[[rules]]
+id = "xcode-device-support"
+name = "旧 iOS 调试符号"
+category = "developer"
+risk = "caution"
+description = "iOS DeviceSupport 中的历史调试符号，连接对应旧设备时需重新下载"
+paths = ["~/Library/Developer/Xcode/iOS DeviceSupport"]
+
+[[rules]]
+id = "npm-cache"
+name = "npm 下载缓存"
+category = "developer"
+risk = "safe"
+description = "npm 的包下载缓存，删除后安装依赖时会重新下载"
+paths = ["~/.npm/_cacache"]
+
+[[rules]]
+id = "yarn-cache"
+name = "Yarn 缓存"
+category = "developer"
+risk = "safe"
+description = "Yarn 的包缓存，删除后安装依赖时会重新下载"
+paths = ["~/Library/Caches/Yarn"]
+
+[[rules]]
+id = "cargo-registry-cache"
+name = "Cargo 注册表缓存"
+category = "developer"
+risk = "safe"
+description = "Cargo 下载的 crate 压缩包缓存，不影响本地构建产物"
+paths = ["~/.cargo/registry/cache"]
+
+[[rules]]
+id = "cargo-git-db"
+name = "Cargo Git 依赖缓存"
+category = "developer"
+risk = "caution"
+description = "Cargo 从 Git 拉取的依赖仓库，删除后需重新拉取"
+paths = ["~/.cargo/git/db"]
+
+[[rules]]
+id = "pip-cache"
+name = "pip 下载缓存"
+category = "developer"
+risk = "safe"
+description = "pip 的包下载缓存，删除后安装依赖时会重新下载"
+paths = ["~/Library/Caches/pip"]
+
+[[rules]]
+id = "gradle-cache"
+name = "Gradle 缓存"
+category = "developer"
+risk = "caution"
+description = "Gradle 的依赖与构建缓存，删除后首次构建会明显变慢"
+paths = ["~/.gradle/caches"]
+
+[[rules]]
+id = "go-build-cache"
+name = "Go 编译缓存"
+category = "developer"
+risk = "safe"
+description = "Go 的编译结果缓存，下次构建自动重建"
+paths = ["~/.cache/go-build"]
+
+[[rules]]
+id = "maven-repository"
+name = "Maven 本地仓库"
+category = "developer"
+risk = "caution"
+description = "Maven 下载的依赖包，删除后构建时需重新下载"
+paths = ["~/.m2/repository"]

@@ -1,0 +1,49 @@
+# 应用缓存：可自动重建的临时数据。
+
+[[rules]]
+id = "homebrew-cache"
+name = "Homebrew 缓存"
+category = "app"
+risk = "safe"
+description = "Homebrew 下载的安装包缓存，不影响已安装的软件"
+paths = ["~/Library/Caches/Homebrew"]
+
+[[rules]]
+id = "vscode-cache"
+name = "VS Code 缓存"
+category = "app"
+risk = "safe"
+description = "VS Code 的界面与扩展缓存，不影响设置和已安装扩展"
+paths = ["~/Library/Caches/com.microsoft.VSCode"]
+
+[[rules]]
+id = "jetbrains-cache"
+name = "JetBrains 缓存"
+category = "app"
+risk = "safe"
+description = "JetBrains IDE 的界面缓存，不影响项目配置"
+paths = ["~/Library/Caches/JetBrains"]
+
+[[rules]]
+id = "electron-cache"
+name = "Electron 应用缓存"
+category = "app"
+risk = "safe"
+description = "Electron 通用缓存目录，不影响应用数据"
+paths = ["~/Library/Caches/Electron"]
+
+[[rules]]
+id = "appstore-cache"
+name = "App Store 缓存"
+category = "app"
+risk = "safe"
+description = "App Store 的下载与界面缓存，不影响已安装应用"
+paths = ["~/Library/Caches/com.apple.AppStore"]
+
+[[rules]]
+id = "itunes-cache"
+name = "Apple 媒体应用缓存"
+category = "app"
+risk = "safe"
+description = "Apple 音乐与播客应用的临时缓存，不影响媒体库"
+paths = ["~/Library/Caches/com.apple.iTunes"]

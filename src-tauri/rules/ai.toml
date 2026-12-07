@@ -1,0 +1,33 @@
+# AI 工具：只列下载缓存与临时文件，不把已安装模型当默认可清理项。
+
+[[rules]]
+id = "huggingface-cache"
+name = "Hugging Face 下载缓存"
+category = "ai"
+risk = "caution"
+description = "Hugging Face 模型下载缓存，删除后再次使用需重新下载"
+paths = ["~/.cache/huggingface/hub"]
+
+[[rules]]
+id = "huggingface-xet-cache"
+name = "Hugging Face 传输缓存"
+category = "ai"
+risk = "safe"
+description = "Hugging Face Xet 传输临时文件，不影响已下载模型"
+paths = ["~/.cache/huggingface/xet"]
+
+[[rules]]
+id = "ollama-temp"
+name = "Ollama 临时文件"
+category = "ai"
+risk = "safe"
+description = "Ollama 的临时下载与解压目录，不影响已安装的本地模型"
+paths = ["~/.ollama/tmp"]
+
+[[rules]]
+id = "uv-cache"
+name = "uv 包缓存"
+category = "ai"
+risk = "safe"
+description = "uv 包管理器缓存，删除后安装环境时会重新下载"
+paths = ["~/.cache/uv"]

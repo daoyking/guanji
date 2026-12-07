@@ -3,6 +3,7 @@ import Sidebar from './components/Sidebar';
 import Dashboard from './pages/Dashboard';
 import Files from './pages/Files';
 import Duplicates from './pages/Duplicates';
+import DeepClean from './pages/DeepClean';
 import History from './pages/History';
 import Storage from './pages/Storage';
 import Processes from './pages/Processes';
@@ -17,7 +18,7 @@ import Settings from './pages/Settings';
 import AgentChat from './pages/AgentChat';
 import { useEffect } from 'react';
 
-type Page = 'agent' | 'dashboard' | 'files' | 'duplicates' | 'storage' | 'history' | 'processes' | 'apps' | 'models' | 'tasks' | 'services' | 'clipboard' | 'memories' | 'notifications' | 'settings';
+type Page = 'agent' | 'dashboard' | 'files' | 'duplicates' | 'deepclean' | 'storage' | 'history' | 'processes' | 'apps' | 'models' | 'tasks' | 'services' | 'clipboard' | 'memories' | 'notifications' | 'settings';
 
 export default function App() {
   const [currentPage, setCurrentPage] = useState<Page>('agent');
@@ -44,6 +45,7 @@ export default function App() {
       case 'dashboard': return <Dashboard />;
       case 'files': return <Files />;
       case 'duplicates': return <Duplicates />;
+      case 'deepclean': return <DeepClean />;
       case 'storage': return <Storage />;
       case 'history': return <History />;
       case 'processes': return <Processes />;

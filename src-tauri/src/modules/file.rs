@@ -968,7 +968,6 @@ mod tests {
 
     #[test]
     fn content_fingerprint_detects_identical_and_differs_on_content() {
-        use std::io::Write;
         let dir = std::env::temp_dir().join(format!("guanji_dup_test_{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         let a = dir.join("a.bin");
@@ -985,7 +984,6 @@ mod tests {
 
     #[test]
     fn quick_fingerprint_matches_content_for_identical_files() {
-        use std::io::Write;
         let dir = std::env::temp_dir().join(format!("guanji_quick_test_{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         let a = dir.join("a.bin");

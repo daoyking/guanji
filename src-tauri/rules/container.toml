@@ -1,0 +1,9 @@
+# 容器工具：只清界面缓存，不碰镜像、容器与卷数据。
+
+[[rules]]
+id = "docker-desktop-cache"
+name = "Docker Desktop 界面缓存"
+category = "container"
+risk = "safe"
+description = "Docker Desktop 的界面与更新缓存，不影响镜像、容器和卷中的任何数据"
+paths = ["~/Library/Caches/com.docker.docker"]

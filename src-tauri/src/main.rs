@@ -31,6 +31,9 @@ fn main() {
             modules::file::file_get_config,
             modules::file::file_set_scan_dirs,
             modules::file::file_set_ignore_dirs,
+            // Deep cleanup rules
+            modules::cleaner::scan_clean_items,
+            modules::cleaner::apply_clean_items,
             // Application manager
             modules::apps::list_installed_apps,
             modules::apps::launch_app,

@@ -12,6 +12,7 @@ pub mod reminder;
 pub mod chat;
 pub mod provider;
 pub mod apps;
+pub mod cleaner;
 
 use std::fs;
 use std::path::Path;

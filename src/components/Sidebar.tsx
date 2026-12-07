@@ -8,6 +8,7 @@ const navItems = [
   { id: 'dashboard', label: '概览', icon: '📊' },
   { id: 'files', label: '文件管家', icon: '📂' },
   { id: 'duplicates', label: '重复文件', icon: '🗂️' },
+  { id: 'deepclean', label: '深度清理', icon: '🧹' },
   { id: 'storage', label: '空间分析', icon: '🗺️' },
   { id: 'history', label: '操作历史', icon: '📜' },
   { id: 'processes', label: '进程管家', icon: '⚙️' },
@@ -57,7 +58,7 @@ export default function Sidebar({ currentPage, onPageChange }: SidebarProps) {
 
       {/* Footer */}
       <div className="px-4 py-3 border-t border-gray-200 dark:border-gray-700">
-        <p className="text-xs text-gray-400 dark:text-gray-500 text-center">v0.18.0 · α</p>
+        <p className="text-xs text-gray-400 dark:text-gray-500 text-center">v0.19.0 · α</p>
       </div>
     </aside>
   );

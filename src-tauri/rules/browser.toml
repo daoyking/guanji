@@ -1,0 +1,65 @@
+# 浏览器缓存：只清缓存目录，不碰历史、Cookie 与书签。
+
+[[rules]]
+id = "chrome-cache"
+name = "Chrome 缓存"
+category = "browser"
+risk = "safe"
+description = "Chrome 的网页资源缓存，不影响历史记录、Cookie 和已保存密码"
+paths = ["~/Library/Caches/Google/Chrome"]
+
+[[rules]]
+id = "chrome-code-cache"
+name = "Chrome 站点代码缓存"
+category = "browser"
+risk = "caution"
+description = "Chrome 的 Code Cache，删除后部分站点首次打开会稍慢"
+paths = ["~/Library/Application Support/Google/Chrome/Default/Code Cache"]
+
+[[rules]]
+id = "edge-cache"
+name = "Edge 缓存"
+category = "browser"
+risk = "safe"
+description = "Microsoft Edge 的网页资源缓存，不影响浏览数据"
+paths = ["~/Library/Caches/Microsoft Edge"]
+
+[[rules]]
+id = "firefox-cache"
+name = "Firefox 缓存"
+category = "browser"
+risk = "safe"
+description = "Firefox 的网页资源缓存，不影响书签与登录信息"
+paths = ["~/Library/Caches/Firefox"]
+
+[[rules]]
+id = "safari-cache"
+name = "Safari 缓存"
+category = "browser"
+risk = "safe"
+description = "Safari 的网页资源缓存，不影响历史记录与密码"
+paths = ["~/Library/Caches/com.apple.Safari"]
+
+[[rules]]
+id = "brave-cache"
+name = "Brave 缓存"
+category = "browser"
+risk = "safe"
+description = "Brave 浏览器的网页资源缓存"
+paths = ["~/Library/Caches/BraveSoftware"]
+
+[[rules]]
+id = "arc-cache"
+name = "Arc 缓存"
+category = "browser"
+risk = "safe"
+description = "Arc 浏览器的网页资源缓存"
+paths = ["~/Library/Caches/Arc"]
+
+[[rules]]
+id = "opera-cache"
+name = "Opera 缓存"
+category = "browser"
+risk = "safe"
+description = "Opera 浏览器的网页资源缓存"
+paths = ["~/Library/Caches/com.operasoftware.Opera"]
