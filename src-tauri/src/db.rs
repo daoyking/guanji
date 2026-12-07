@@ -256,6 +256,7 @@ pub mod operation_actions {
 }
 
 /// 把 action 映射成中文短标签，供前端展示兜底（前端也可自行覆盖）。
+#[cfg(test)]
 pub fn operation_label(action: &str) -> &'static str {
     match action {
         operation_actions::TRASH_FILES => "删除文件",

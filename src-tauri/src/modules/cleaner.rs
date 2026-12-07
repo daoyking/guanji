@@ -46,6 +46,7 @@ const FORBIDDEN: &[&str] = &[
 ];
 
 /// id 只允许小写字母、数字和连字符，保证可安全用于前端 DOM 与日志。
+#[cfg(test)]
 pub fn validate_rule_id(id: &str) -> bool {
     !id.is_empty()
         && id

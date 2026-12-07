@@ -631,6 +631,7 @@ fn normalize_tool_calls(calls: Option<&Vec<Value>>, openai_style: bool) -> Vec<V
 /// 一个被解析出的工具调用。id 仅原生调用有，用于云模型 role:tool 回填。
 #[derive(Clone, Debug)]
 struct ParsedCall {
+    #[allow(dead_code)] // 保留原生 tool_call_id，供云模型 role:tool 回填扩展
     id: Option<String>,
     name: String,
     args: Value,
@@ -707,7 +708,8 @@ fn parse_model_calls(content: &str, native_calls: Option<&Vec<Value>>) -> Result
     Ok((calls, answer))
 }
 
-/// 单调用兼容包装（供现有调用方与单测使用）。
+/// 单调用兼容包装（仅单测使用；生产路径统一走 parse_model_calls）。
+#[cfg(test)]
 fn parse_model_output(content: &str, native_calls: Option<&Vec<Value>>) -> Result<(Option<String>, Value, Option<String>), String> {
     let (calls, answer) = parse_model_calls(content, native_calls)?;
     match calls.into_iter().next() {
@@ -716,6 +718,7 @@ fn parse_model_output(content: &str, native_calls: Option<&Vec<Value>>) -> Resul
     }
 }
 
+#[cfg(test)]
 fn find_first_json_object(s: &str) -> Option<String> {
     let start = s.find('{')?;
     let bytes = s.as_bytes();
