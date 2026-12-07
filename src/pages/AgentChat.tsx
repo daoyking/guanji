@@ -70,7 +70,7 @@ function now() {
   return new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
 }
 
-const WELCOME_CONTENT = '你好，我是管家。直接用中文下达指令——查系统、跑命令、读写文件、打开应用、设定时提醒、记事情，我来判断该调用哪些工具并一步步做完，还会从成败经验里越来越懂你。';
+const WELCOME_CONTENT = '你好，我是棱镜 Prism。直接用中文下达指令——查系统、跑命令、读写文件、打开应用、设定时提醒、记事情，我来判断该调用哪些工具并一步步做完，还会从成败经验里越来越懂你。';
 const welcomeMessage = (): Message => ({ id: 'welcome', role: 'assistant', content: WELCOME_CONTENT, time: now() });
 
 export default function AgentChat() {
@@ -135,7 +135,7 @@ export default function AgentChat() {
       try {
         const list = await invoke<LocalModel[]>('agent_list_models');
         setModels(list);
-        if (list.length === 0) setModelMsg('未检测到模型，请启动 Ollama 或在「模型管家」添加云模型服务');
+        if (list.length === 0) setModelMsg('未检测到模型，请启动 Ollama 或在「模型管理」添加云模型服务');
       } catch (e) {
         setModelMsg(`加载模型列表失败：${String(e)}`);
       }
@@ -228,7 +228,7 @@ export default function AgentChat() {
   useEffect(() => {
     const unlisten = listen<{ id: string; description: string }>('agent://confirm', async (event) => {
       // window.confirm 是同步阻塞的，多个并行确认会依次弹出，id 保证回传到正确的等待者
-      const approved = window.confirm(`管家请求执行以下操作：\n\n${event.payload.description}\n\n是否允许？`);
+      const approved = window.confirm(`棱镜请求执行以下操作：\n\n${event.payload.description}\n\n是否允许？`);
       try { await invoke('agent_confirm', { id: event.payload.id, approved }); }
       catch (e) { console.error('确认回传失败:', e); }
     });
@@ -298,7 +298,7 @@ export default function AgentChat() {
       <div className="mb-4 flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
-            <span className="text-3xl">✨</span> AI 管家
+            <span className="text-3xl">✨</span> AI 助手
           </h2>
           <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
             指令驱动 · 自主决策 · 越用越懂你
@@ -475,7 +475,7 @@ export default function AgentChat() {
           )}
         </div>
         <p className="mt-2 text-[11px] text-gray-400 text-center">
-          管家会自主判断并调用工具完成任务 · 所有执行过程都可见 · 经验会自动积累
+          棱镜会自主判断并调用工具完成任务 · 所有执行过程都可见 · 经验会自动积累
         </p>
       </div>
     </div>

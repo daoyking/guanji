@@ -81,17 +81,17 @@ const SYSTEM_PATH_PREFIXES: &[&str] = &[
 ///
 /// - `pid` / `name`：进程标识
 /// - `exe`：可执行文件路径（拿不到时可传空串，退化为按名称判断）
-/// - `self_pid`：管家自身 PID（终止自己会导致应用直接退出）
+/// - `self_pid`：棱镜自身 PID（终止自己会导致应用直接退出）
 pub fn assess_process(pid: u32, name: &str, exe: &str, self_pid: u32) -> KillAssessment {
     let lower_name = name.to_lowercase();
     let lower_exe = exe.to_lowercase();
 
-    // 1) 管家自身：终止等于自杀
+    // 1) 棱镜自身：终止等于自杀
     if pid == self_pid {
         return KillAssessment {
             risk: "dangerous",
             recommend: "不建议终止",
-            reason: "这是管家自身的进程".into(),
+            reason: "这是棱镜自身的进程".into(),
             impact: "终止后本应用会立即退出".into(),
         };
     }
@@ -175,12 +175,12 @@ pub fn assess_process(pid: u32, name: &str, exe: &str, self_pid: u32) -> KillAss
     }
 }
 
-/// 终止进程（发 SIGKILL）。危险进程与管家自身会被拒绝，防止误杀。
+/// 终止进程（发 SIGKILL）。危险进程与棱镜自身会被拒绝，防止误杀。
 #[tauri::command]
 pub fn kill_process(pid: u32) -> Result<String, String> {
     let self_pid = std::process::id();
     if pid == self_pid {
-        return Err("不能终止管家自身进程".into());
+        return Err("不能终止棱镜自身进程".into());
     }
     let mut sys = sysinfo::System::new_all();
     sys.refresh_processes(sysinfo::ProcessesToUpdate::All, false);
@@ -394,9 +394,9 @@ mod tests {
 
     #[test]
     fn self_process_is_dangerous() {
-        let a = assess_process(SELF, "guanji", "/Applications/管家.app", SELF);
+        let a = assess_process(SELF, "guanji", "/Applications/棱镜.app", SELF);
         assert_eq!(a.risk, "dangerous");
-        assert!(a.reason.contains("管家"));
+        assert!(a.reason.contains("棱镜"));
     }
 
     #[test]

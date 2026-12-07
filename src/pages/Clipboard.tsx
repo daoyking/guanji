@@ -85,7 +85,7 @@ export default function Clipboard() {
       )}
 
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">剪贴板管家</h2>
+        <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">剪贴板</h2>
         <button
           onClick={loadEntries}
           disabled={loading}

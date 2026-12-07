@@ -1,4 +1,4 @@
-//! AI 管家对话历史持久化 —— 存 SQLite，重启应用后自动恢复。
+//! AI 助手对话历史持久化 —— 存 SQLite，重启应用后自动恢复。
 //! 每条消息（含工具调用轨迹）以 JSON 存储，支持追加 / 更新 / 清空。
 
 use serde::{Deserialize, Serialize};

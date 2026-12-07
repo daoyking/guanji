@@ -1,7 +1,7 @@
-//! 隐私清理（首期低风险范围）：Finder 最近使用项目 + 管家剪贴板历史。
+//! 隐私清理（首期低风险范围）：Finder 最近使用项目 + 棱镜剪贴板历史。
 //!
 //! 红线：
-//! - 只处理白名单内的 sfl/sfl2 文件与管家自己的剪贴板数据库，绝不删除原始文件。
+//! - 只处理白名单内的 sfl/sfl2 文件与棱镜自己的剪贴板数据库，绝不删除原始文件。
 //! - 浏览器 Cookie / 历史、系统日志等一律不纳入，UI 明确标注未覆盖。
 //! - 清理默认经确认桥；sfl 文件移到废纸篓，剪贴板只删未固定条目。
 
@@ -134,9 +134,9 @@ pub fn scan_privacy_items() -> Result<Vec<PrivacyItem>, String> {
     }).unwrap_or((0, 0));
     items.push(PrivacyItem {
         id: "clipboard_history".to_string(),
-        name: "剪贴板历史（管家内）".to_string(),
+        name: "剪贴板历史（棱镜内）".to_string(),
         category: "clipboard".to_string(),
-        path: "管家本地数据库".to_string(),
+        path: "棱镜本地数据库".to_string(),
         entry_count: clip_count,
         size_bytes: clip_bytes,
         exists: clip_count > 0,

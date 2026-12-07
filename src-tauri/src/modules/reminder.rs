@@ -140,7 +140,7 @@ pub fn spawn_reminder_runner(app: tauri::AppHandle) {
                         let _ = app.emit("agent://reminder", serde_json::json!({
                             "id": id, "message": message
                         }));
-                        send_notification(&app, "管家提醒", &message);
+                        send_notification(&app, "棱镜提醒", &message);
                     }
                 }
             });

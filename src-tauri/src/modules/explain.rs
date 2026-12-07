@@ -240,7 +240,7 @@ fn startup_note(item: &startup::StartupItem) -> String {
         "这是 macOS 的 LaunchAgents / LaunchDaemons 开机自启配置，登录时由 launchd 加载。禁用只会停止它自动启动，不会删除程序本体；配置文件移入废纸篓后可随时恢复。",
     );
     if item.risk == "high" {
-        s.push_str("该项被判定为系统关键项，管家内禁止禁用，请勿自行删除。");
+        s.push_str("该项被判定为系统关键项，棱镜内禁止禁用，请勿自行删除。");
     }
     s
 }

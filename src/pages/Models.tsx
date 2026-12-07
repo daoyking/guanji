@@ -193,7 +193,7 @@ export default function Models() {
     <div className="space-y-6">
       {/* Header */}
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">模型管家</h2>
+        <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">模型管理</h2>
         <button onClick={loadModels} disabled={loading} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 flex items-center gap-2">
           <span>{loading ? '刷新中...' : '🔄 刷新'}</span>
         </button>
@@ -229,7 +229,7 @@ export default function Models() {
           <span className="text-xs text-gray-400">OpenAI 兼容协议</span>
         </div>
         <p className="text-xs text-gray-500 dark:text-gray-400 mb-4">
-          添加云服务商后，可在「AI 管家」的模型选择器里切换到云端模型对话。API Key 仅保存在本机数据库。
+          添加云服务商后，可在「AI 助手」的模型选择器里切换到云端模型对话。API Key 仅保存在本机数据库。
         </p>
 
         {/* 预设快捷 */}

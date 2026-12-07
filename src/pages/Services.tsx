@@ -34,7 +34,7 @@ export default function Services() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">服务管家</h2>
+        <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">服务</h2>
         <button
           onClick={loadAll}
           disabled={probing}

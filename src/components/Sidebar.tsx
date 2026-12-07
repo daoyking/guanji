@@ -14,7 +14,7 @@ const navGroups: { title: string; items: NavItem[] }[] = [
   {
     title: '智能助手',
     items: [
-      { id: 'agent', label: 'AI 管家', icon: '✨', featured: true },
+      { id: 'agent', label: 'AI 助手', icon: '✨', featured: true },
       { id: 'memories', label: '记忆系统', icon: '🧠' },
       { id: 'tasks', label: '定时任务', icon: '⏰' },
       { id: 'notifications', label: '推送中心', icon: '📬' },
@@ -24,7 +24,7 @@ const navGroups: { title: string; items: NavItem[] }[] = [
     title: '空间与文件',
     items: [
       { id: 'dashboard', label: '概览', icon: '📊' },
-      { id: 'files', label: '文件管家', icon: '📂' },
+      { id: 'files', label: '文件', icon: '📂' },
       { id: 'duplicates', label: '重复文件', icon: '🗂️' },
       { id: 'deepclean', label: '深度清理', icon: '🧹' },
       { id: 'storage', label: '空间分析', icon: '🗺️' },
@@ -35,17 +35,17 @@ const navGroups: { title: string; items: NavItem[] }[] = [
     items: [
       { id: 'startup', label: '启动项管理', icon: '🚀' },
       { id: 'privacy', label: '隐私清理', icon: '🕶️' },
-      { id: 'processes', label: '进程管家', icon: '⚙️' },
-      { id: 'apps', label: '应用管家', icon: '📱' },
-      { id: 'services', label: '服务管家', icon: '🔗' },
+      { id: 'processes', label: '进程', icon: '⚙️' },
+      { id: 'apps', label: '应用', icon: '📱' },
+      { id: 'services', label: '服务', icon: '🔗' },
     ],
   },
   {
     title: '记录与配置',
     items: [
       { id: 'history', label: '操作历史', icon: '📜' },
-      { id: 'clipboard', label: '剪贴板管家', icon: '📋' },
-      { id: 'models', label: '模型管家', icon: '🤖' },
+      { id: 'clipboard', label: '剪贴板', icon: '📋' },
+      { id: 'models', label: '模型', icon: '🤖' },
       { id: 'settings', label: '设置', icon: '🔧' },
     ],
   },
@@ -55,8 +55,8 @@ function BrandMark() {
   return (
     <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 shadow-sm shadow-indigo-500/30">
       <svg viewBox="0 0 24 24" className="h-5 w-5 text-white" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="12" cy="12" r="9" />
-        <path d="M12 3v9l6.4 6.4" />
+        <path d="M12 3 L21 19 H3 Z" />
+        <path d="M12 3 L12 19" opacity="0.55" />
       </svg>
     </div>
   );
@@ -69,7 +69,7 @@ export default function Sidebar({ currentPage, onPageChange }: SidebarProps) {
       <div className="flex items-center gap-2.5 border-b border-gray-200/80 px-4 py-4 dark:border-gray-700/70">
         <BrandMark />
         <div className="min-w-0">
-          <h1 className="truncate text-[17px] font-semibold leading-tight tracking-tight text-gray-900 dark:text-white">管家</h1>
+          <h1 className="truncate text-[17px] font-semibold leading-tight tracking-tight text-gray-900 dark:text-white">棱镜 Prism</h1>
           <p className="mt-0.5 truncate text-[11px] leading-tight text-gray-400 dark:text-gray-500">看清 · 理解 · 再动手</p>
         </div>
       </div>
@@ -113,7 +113,7 @@ export default function Sidebar({ currentPage, onPageChange }: SidebarProps) {
       {/* 页脚 */}
       <div className="flex items-center gap-2 border-t border-gray-200/80 px-4 py-3 dark:border-gray-700/70">
         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" title="本地运行" />
-        <p className="text-[11px] text-gray-400 dark:text-gray-500">v0.22.0 · Alpha</p>
+        <p className="text-[11px] text-gray-400 dark:text-gray-500">v0.23.0 · Alpha</p>
       </div>
     </aside>
   );

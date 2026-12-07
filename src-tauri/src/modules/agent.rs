@@ -195,7 +195,7 @@ fn tools_schema() -> Vec<Value> {
         tool("enable_startup_item", "恢复已禁用的启动项：从废纸篓移回原目录并重新加载，需用户确认", json!({
             "label": {"type":"string","description":"已禁用条目的 label"}
         })),
-        tool("scan_privacy_items", "只读扫描隐私痕迹（Finder 最近使用项目、管家剪贴板历史），返回条目数与实测占用，不删除任何文件。浏览器 Cookie/历史不在范围内", json!({})),
+        tool("scan_privacy_items", "只读扫描隐私痕迹（Finder 最近使用项目、棱镜剪贴板历史），返回条目数与实测占用，不删除任何文件。浏览器 Cookie/历史不在范围内", json!({})),
         tool("clean_privacy_items", "清理隐私痕迹（Finder 最近项目移到废纸篓、剪贴板未固定条目删除），不删除原文件，需用户确认", json!({
             "ids": {"type":"array","items":{"type":"string"},"description":"来自 scan_privacy_items 的 ID"}
         })),
@@ -238,7 +238,7 @@ fn tools_schema() -> Vec<Value> {
             "title": {"type":"string","description":"通知标题"},
             "body": {"type":"string","description":"通知内容"}
         })),
-        // ── 管家级执行工具 ──
+        // ── 系统维护执行工具 ──
         tool("run_command", "在电脑上执行一条 shell 命令（危险命令会被安全拦截）。用于真正做事：查系统状态、启动服务、批量文件操作等", json!({
             "command": {"type":"string","description":"要执行的 shell 命令"},
             "cwd": {"type":"string","description":"可选：工作目录"}
@@ -391,7 +391,7 @@ fn system_prompt(successes: &[String], failures: &[String]) -> String {
         }
         block
     };
-    format!(r#"你是「管家」，一台 macOS 电脑的全能 AI Agent。用户用中文下达指令，你通过调用工具真正把事情做完，而不是只给建议。
+    format!(r#"你是「棱镜 Prism」，一台 macOS 电脑的全能 AI Agent。用户用中文下达指令，你通过调用工具真正把事情做完，而不是只给建议。
 
 ## 工作方法
 1. 分析用户意图，选择最合适的工具。若多个任务互不依赖，可在一次回复中输出多个工具调用并行执行。
@@ -986,7 +986,7 @@ async fn execute_tool(app: &AppHandle, name: &str, args: &Value) -> Result<Strin
             Ok(json!(crate::modules::memory::mem_search(query, top_n).await?).to_string())
         }
         "notify" => {
-            let title = args["title"].as_str().unwrap_or("管家").to_string();
+            let title = args["title"].as_str().unwrap_or("棱镜").to_string();
             let body = args["body"].as_str().unwrap_or("").to_string();
             crate::modules::notification::notify_push(app.clone(), title, body, None, None).await
         }

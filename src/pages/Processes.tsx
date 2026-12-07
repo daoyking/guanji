@@ -83,7 +83,7 @@ export default function Processes() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">进程管家</h2>
+          <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">进程</h2>
           <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
             每个进程都标注了终止建议与影响，帮你判断能不能安全关闭
           </p>

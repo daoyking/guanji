@@ -108,7 +108,7 @@ export default function Duplicates() {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">重复文件管家</h2>
+        <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">重复文件</h2>
         <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
           基于文件内容哈希比对，同尺寸但内容不同的文件不会被误判。每组默认保留一份，其余可一键移到废纸篓。
         </p>

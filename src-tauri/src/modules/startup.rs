@@ -217,7 +217,7 @@ pub fn list_startup_items() -> Result<Vec<StartupItem>, String> {
                 enabled: !is_disabled,
                 risk: if is_protected_label(&label) { "high" } else { risk }.to_string(),
                 description: if is_protected_label(&label) {
-                    "系统关键项，管家内禁止禁用".to_string()
+                    "系统关键项，棱镜内禁止禁用".to_string()
                 } else if find_record(&disabled, &label).is_some() {
                     "已禁用，原 plist 在废纸篓，可恢复".to_string()
                 } else {

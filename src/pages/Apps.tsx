@@ -83,7 +83,7 @@ export default function Apps() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">应用管家</h2>
+        <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">应用管理</h2>
         <button onClick={loadApps} disabled={loading} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
           {loading ? '扫描中...' : '重新扫描'}
         </button>
