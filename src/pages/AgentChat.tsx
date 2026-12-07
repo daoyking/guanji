@@ -60,7 +60,7 @@ const TOOL_LABELS: Record<string, string> = {
   scan_downloads: '下载目录扫描', find_duplicates: '重复文件', find_duplicates_all: '全盘重复扫描', clean_temp_files: '清理临时文件',
   list_services: '服务列表', probe_service: '服务探测', run_all_probes: '全部服务探测',
   clip_list: '剪贴板', list_tasks: '定时任务', add_task: '创建任务',
-  mem_list: '记忆列表', mem_add: '记忆存储', mem_search: '记忆搜索', notify: '桌面通知', list_operations: '操作历史',
+  mem_list: '记忆列表', mem_add: '记忆存储', mem_search: '记忆搜索', notify: '桌面通知', list_operations: '操作历史', storage_tree: '磁盘空间分析',
   run_command: '执行命令', open_target: '打开应用/文件',
   read_file: '读取文件', write_file: '写入文件',
   set_reminder: '设置提醒', list_reminders: '查看提醒', delete_reminder: '删除提醒',

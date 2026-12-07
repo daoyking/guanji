@@ -211,6 +211,10 @@ fn tools_schema() -> Vec<Value> {
         tool("list_operations", "查看操作历史：清理/卸载/删除记录及累计释放量。用户问「我清过什么」「清理了多少」「最近删了啥」时用", json!({
             "limit": {"type":"integer","description":"可选：返回条数，默认50"}
         })),
+        tool("storage_tree", "全盘扫描并按目录聚合占用空间，返回占用最大的目录排行。用户问「磁盘都被什么占了」「哪个文件夹最大」「空间去哪了」时用", json!({
+            "threshold_mb": {"type":"number","description":"可选：只看大于该值的文件，默认100MB"},
+            "top_n": {"type":"integer","description":"可选：返回前几个目录，默认15"}
+        })),
         tool("notify", "向用户发送一条桌面通知（任务完成时告知用户）", json!({
             "title": {"type":"string","description":"通知标题"},
             "body": {"type":"string","description":"通知内容"}
@@ -846,6 +850,29 @@ async fn execute_tool(app: &AppHandle, name: &str, args: &Value) -> Result<Strin
             let list = crate::db::list_operations(limit).await?;
             let summary = crate::db::operations_summary().await?;
             Ok(json!({"operations": list, "summary": summary}).to_string())
+        }
+        "storage_tree" => {
+            let threshold = args["threshold_mb"].as_f64().unwrap_or(100.0);
+            let top_n = args["top_n"].as_u64().unwrap_or(15) as usize;
+            let tree = crate::modules::file::scan_storage_tree(threshold, 4).await?;
+            // 压平成「路径: 大小」排行，避免整棵树把上下文撑爆
+            let mut rows: Vec<(String, u64, usize)> = Vec::new();
+            fn collect(n: &crate::modules::file::StorageNode, depth: usize, rows: &mut Vec<(String, u64, usize)>) {
+                if depth >= 1 { rows.push((n.path.clone(), n.size_bytes, n.file_count)); }
+                if depth < 3 {
+                    for c in &n.children { collect(c, depth + 1, rows); }
+                }
+            }
+            collect(&tree, 0, &mut rows);
+            rows.sort_by(|a, b| b.1.cmp(&a.1));
+            rows.truncate(top_n);
+            let summary: Vec<String> = rows.iter().map(|(p, s, c)| {
+                format!("{} — {:.1} MB（{} 个文件）", p, *s as f64 / 1_000_000.0, c)
+            }).collect();
+            Ok(json!({
+                "total_mb": tree.size_bytes as f64 / 1_000_000.0,
+                "top_directories": summary,
+            }).to_string())
         }
         "clean_temp_files" => {
             let res = crate::modules::file::clean_temp_files().await?;

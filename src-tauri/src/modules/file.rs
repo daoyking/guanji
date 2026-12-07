@@ -14,6 +14,31 @@ pub struct FileEntry {
     pub modified: String,
 }
 
+/// 目录树节点（供 treemap 空间可视化）。size_bytes = 自身及所有子孙文件大小之和。
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct StorageNode {
+    pub name: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub file_count: usize,
+    pub children: Vec<StorageNode>,
+}
+
+/// 一个 treemap 矩形（Rust 端算好布局，前端零依赖直接画）。
+#[derive(Serialize, Clone, Debug)]
+pub struct TreemapRect {
+    pub name: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub file_count: usize,
+    /// 归一化坐标 0..1，前端乘以画布宽高
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub depth: usize,
+}
+
 const MB: u64 = 1_000_000u64;
 
 // ─── 用户可配置的扫描目录 / 忽略目录 ─────────────────────────
@@ -653,9 +678,247 @@ pub async fn find_duplicates_all(threshold_mb: f64, limit: usize) -> Result<Vec<
     Ok(groups)
 }
 
+// ─── 存储目录树 + treemap 布局 ──────────────────────────────
+
+/// 内部可变树节点：先把 Spotlight 扁平结果沿路径插成树，再转成可序列化的 StorageNode。
+#[derive(Default)]
+struct TreeNode {
+    name: String,
+    path: String,
+    size: u64,
+    file_count: usize,
+    children: std::collections::HashMap<String, TreeNode>,
+}
+
+impl TreeNode {
+    fn insert_file(&mut self, parts: &[String], size: u64) {
+        self.size = self.size.saturating_add(size);
+        self.file_count += 1;
+        if parts.is_empty() { return; }
+        let child = self.children.entry(parts[0].clone()).or_insert_with(|| TreeNode {
+            name: parts[0].clone(),
+            path: if self.path == "/" {
+                format!("/{}", parts[0])
+            } else {
+                format!("{}/{}", self.path, parts[0])
+            },
+            ..Default::default()
+        });
+        child.insert_file(&parts[1..], size);
+    }
+
+    fn to_storage_node(self, depth: usize, max_depth: usize) -> StorageNode {
+        let mut kids: Vec<StorageNode> = self.children.into_values()
+            .map(|c| c.to_storage_node(depth + 1, max_depth))
+            .collect();
+        kids.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+        // 超过深度的节点合并计数到自身，不再展开（避免 treemap 过碎）
+        if depth >= max_depth {
+            return StorageNode {
+                name: self.name, path: self.path, size_bytes: self.size,
+                file_count: self.file_count, children: Vec::new(),
+            };
+        }
+        StorageNode {
+            name: self.name,
+            path: self.path,
+            size_bytes: self.size,
+            file_count: self.file_count,
+            children: kids,
+        }
+    }
+}
+
+/// 把 (路径, 字节数) 列表聚合成目录树。公开以便单测。
+fn build_storage_tree(entries: &[(String, u64)], max_depth: usize) -> StorageNode {
+    let mut root = TreeNode {
+        name: "全部".into(), path: "/".into(), ..Default::default()
+    };
+    for (path, size) in entries {
+        let parts: Vec<String> = Path::new(path)
+            .components()
+            .filter_map(|c| match c {
+                std::path::Component::Normal(s) => Some(s.to_string_lossy().to_string()),
+                _ => None, // 跳过根目录 "/" 与 "." 等非普通组件
+            })
+            .collect();
+        root.insert_file(&parts, *size);
+    }
+    root.to_storage_node(0, max_depth)
+}
+
+/// squarified treemap：把节点按面积切成尽量接近正方形的矩形（Bruls 等算法）。
+/// 输入归一化到 0..1 的画布，输出带坐标的矩形列表，前端零依赖直接渲染。
+fn squarify(nodes: &[StorageNode], x: f64, y: f64, w: f64, h: f64, depth: usize, out: &mut Vec<TreemapRect>) {
+    if nodes.is_empty() || w <= 0.0 || h <= 0.0 { return; }
+    let total: u64 = nodes.iter().map(|n| n.size_bytes).sum();
+    if total == 0 { return; }
+
+    // 按面积降序，逐个填充当前行，让行内矩形长宽比尽量接近 1
+    let mut items: Vec<&StorageNode> = nodes.iter().collect();
+    items.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    let scale = w * h / total as f64;
+    let areas: Vec<f64> = items.iter().map(|n| n.size_bytes as f64 * scale).collect();
+
+    let mut row: Vec<usize> = Vec::new();
+    let mut cursor = 0.0; // 沿短边的进度
+    let short = w.min(h);
+
+    let flush = |out: &mut Vec<TreemapRect>, row: &[usize], areas: &[f64], cursor: &mut f64,
+                 x: f64, y: f64, w: f64, h: f64, short: f64, items: &[&StorageNode]| {
+        if row.is_empty() { return; }
+        let row_total: f64 = row.iter().map(|&i| areas[i]).sum();
+        let thickness = if short > 0.0 { row_total / short } else { 0.0 };
+        // cursor = 当前行沿主方向的起始位置；off = 行内沿短边的偏移
+        let mut off = 0.0;
+        for &i in row {
+            let len = if thickness > 0.0 { areas[i] / thickness } else { 0.0 };
+            let (rx, ry, rw, rh) = if w >= h {
+                // 宽画布：一列列往右推进，列内从上到下排
+                (x + *cursor, y + off, thickness, len)
+            } else {
+                // 高画布：一行行往下推进，行内从左到右排
+                (x + off, y + *cursor, len, thickness)
+            };
+            let n = items[i];
+            out.push(TreemapRect {
+                name: n.name.clone(), path: n.path.clone(), size_bytes: n.size_bytes,
+                file_count: n.file_count, x: rx, y: ry, w: rw, h: rh, depth,
+            });
+            off += len;
+        }
+        *cursor += thickness;
+    };
+
+    // 判断把下一项加入当前行是否让最差长宽比变差（Bruls 判据）
+    let worst = |row: &[usize], areas: &[f64], short: f64| -> f64 {
+        if row.is_empty() || short <= 0.0 { return f64::INFINITY; }
+        let sum: f64 = row.iter().map(|&i| areas[i]).sum();
+        let max_a = row.iter().map(|&i| areas[i]).fold(0.0f64, f64::max);
+        let min_a = row.iter().map(|&i| areas[i]).fold(f64::INFINITY, f64::min);
+        let s2 = sum * sum;
+        let t2 = short * short;
+        ((t2 * max_a) / s2).max(s2 / (t2 * min_a))
+    };
+
+    for idx in 0..items.len() {
+        let mut trial = row.clone();
+        trial.push(idx);
+        let current = worst(&row, &areas, short);
+        let next = worst(&trial, &areas, short);
+        if row.is_empty() || next <= current {
+            row = trial;
+        } else {
+            flush(out, &row, &areas, &mut cursor, x, y, w, h, short, &items);
+            row = vec![idx];
+        }
+    }
+    flush(out, &row, &areas, &mut cursor, x, y, w, h, short, &items);
+}
+
+/// 全盘目录树聚合：Spotlight 找 >阈值 文件 → 沿路径聚合成树（目录大小=子项和）。
+#[tauri::command]
+pub async fn scan_storage_tree(threshold_mb: f64, max_depth: usize) -> Result<StorageNode, String> {
+    let threshold = (threshold_mb * MB as f64) as u64;
+    if threshold == 0 { return Err("阈值必须大于 0 MB".into()); }
+    let ignores = read_list(KEY_IGNORE_DIRS, default_ignore_dirs());
+    let query = format!("kMDItemFSSize > {}", threshold);
+    let out = tokio::process::Command::new("/usr/bin/mdfind")
+        .arg(&query)
+        .output()
+        .await
+        .map_err(|e| format!("无法调用 Spotlight 扫描: {}", e))?;
+    if !out.status.success() {
+        return Err("Spotlight 扫描失败，请稍后重试".into());
+    }
+    let mut entries: Vec<(String, u64)> = Vec::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let path = PathBuf::from(line.trim());
+        if !path.is_file() { continue; }
+        if spotlight_path_excluded(&path) { continue; }
+        if is_ignored(&path, &ignores) { continue; }
+        let size = match fs::metadata(&path) { Ok(m) => m.len(), Err(_) => continue };
+        if size >= threshold {
+            entries.push((path.to_string_lossy().to_string(), size));
+        }
+    }
+    let depth = if max_depth == 0 { 4 } else { max_depth.min(8) };
+    Ok(build_storage_tree(&entries, depth))
+}
+
+/// 把目录树转成 treemap 矩形列表。
+/// 自动跳过「只有一个子目录」的单链（如 / → Users → jindy），
+/// 展开到真正有分支的层级再铺图，否则整张图只有一个色块没有意义。
+#[tauri::command]
+pub fn storage_treemap(tree: StorageNode, max_items: usize) -> Vec<TreemapRect> {
+    let mut out = Vec::new();
+    let cap = if max_items == 0 { 60 } else { max_items.min(300) };
+    let mut node = tree;
+    // 沿单链下钻：只有一个子节点且它还有子节点时展开（最多跳 6 层防御异常树）
+    for _ in 0..6 {
+        if node.children.len() == 1 && node.children[0].children.len() >= 2 {
+            node = node.children.remove(0);
+        } else {
+            break;
+        }
+    }
+    let mut kids = node.children;
+    kids.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    kids.truncate(cap);
+    squarify(&kids, 0.0, 0.0, 1.0, 1.0, 0, &mut out);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn find_by_path<'a>(node: &'a StorageNode, path: &str) -> Option<&'a StorageNode> {
+        if node.path == path { return Some(node); }
+        for c in &node.children {
+            if let Some(found) = find_by_path(c, path) { return Some(found); }
+        }
+        None
+    }
+
+    #[test]
+    fn storage_tree_aggregates_sizes_along_paths() {
+        let entries = vec![
+            ("/Users/me/Models/a.gguf".to_string(), 100u64),
+            ("/Users/me/Models/b.gguf".to_string(), 50),
+            ("/Users/me/Docs/c.pdf".to_string(), 20),
+        ];
+        let tree = build_storage_tree(&entries, 4);
+        assert_eq!(tree.size_bytes, 170);
+        assert_eq!(tree.file_count, 3);
+        let models = find_by_path(&tree, "/Users/me/Models").expect("应有 Models 节点");
+        assert_eq!(models.size_bytes, 150, "目录大小应等于子项和");
+        assert_eq!(models.file_count, 2);
+        assert_eq!(models.children.len(), 2);
+        let users = find_by_path(&tree, "/Users").expect("应有 Users 节点");
+        assert_eq!(users.size_bytes, 170);
+    }
+
+    #[test]
+    fn treemap_rects_cover_canvas_and_are_bounded() {
+        let entries = vec![
+            ("/Users/me/Models/a.gguf".to_string(), 1000u64),
+            ("/Users/me/Models/b.gguf".to_string(), 500),
+            ("/Users/me/Docs/c.pdf".to_string(), 200),
+            ("/Users/me/Docs/d.pdf".to_string(), 100),
+        ];
+        let tree = build_storage_tree(&entries, 4);
+        let me = find_by_path(&tree, "/Users/me").expect("应有 me 节点");
+        let mut rects = Vec::new();
+        squarify(&me.children, 0.0, 0.0, 1.0, 1.0, 0, &mut rects);
+        assert_eq!(rects.len(), 2, "me 下应有 Models 与 Docs 两个矩形");
+        let area: f64 = rects.iter().map(|r| r.w * r.h).sum();
+        assert!((area - 1.0).abs() < 1e-6, "矩形总面积应铺满画布: {}", area);
+        for r in &rects {
+            assert!(r.x >= -1e-9 && r.y >= -1e-9);
+            assert!(r.x + r.w <= 1.0 + 1e-9 && r.y + r.h <= 1.0 + 1e-9);
+        }
+    }
 
     #[test]
     fn ignore_by_name_matches_any_level() {
