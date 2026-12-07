@@ -31,6 +31,7 @@ fn main() {
             modules::file::file_get_config,
             modules::file::file_set_scan_dirs,
             modules::file::file_set_ignore_dirs,
+            modules::file::sunburst_segments,
             // Deep cleanup rules
             modules::cleaner::scan_clean_items,
             modules::cleaner::apply_clean_items,

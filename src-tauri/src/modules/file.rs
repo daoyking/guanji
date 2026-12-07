@@ -869,6 +869,111 @@ pub fn storage_treemap(tree: StorageNode, max_items: usize) -> Vec<TreemapRect> 
     out
 }
 
+/// 一个旭日图扇区（Rust 端算好角度/半径，前端零依赖直接画 SVG path）。
+/// 角度单位弧度，范围 0..2π；半径归一化到 0..1，前端乘画布半径。
+#[derive(Serialize, Clone, Debug)]
+pub struct SunburstSegment {
+    pub name: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub file_count: usize,
+    /// 0 = 最内圈（根节点的第一层子目录）
+    pub depth: usize,
+    pub start_angle: f64,
+    pub end_angle: f64,
+    pub inner_radius: f64,
+    pub outer_radius: f64,
+    /// 同一顶层分支共享色板索引，子圈由前端按 depth 调透明度
+    pub color_index: usize,
+}
+
+/// 超过 max_items 时把尾部合并成「其他 N 项」，保证同层角度总和始终是 2π。
+fn capped_children(node: &StorageNode, cap: usize) -> Vec<StorageNode> {
+    let mut kids = node.children.clone();
+    kids.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    if kids.len() <= cap {
+        return kids;
+    }
+    let tail = kids.split_off(cap - 1);
+    let mut other = StorageNode {
+        name: format!("其他 {} 项", tail.len()),
+        path: format!("{}/(其他)", node.path),
+        size_bytes: 0,
+        file_count: 0,
+        children: Vec::new(),
+    };
+    for item in tail {
+        other.size_bytes = other.size_bytes.saturating_add(item.size_bytes);
+        other.file_count = other.file_count.saturating_add(item.file_count);
+    }
+    kids.push(other);
+    kids
+}
+
+fn sunburst_recurse(
+    node: &StorageNode,
+    depth: usize,
+    max_depth: usize,
+    cap: usize,
+    start: f64,
+    end: f64,
+    parent_color: usize,
+    out: &mut Vec<SunburstSegment>,
+) {
+    if depth >= max_depth || end <= start {
+        return;
+    }
+    let kids = capped_children(node, cap);
+    let total: u64 = kids.iter().map(|n| n.size_bytes).sum();
+    if total == 0 {
+        return;
+    }
+    let band = 1.0 / max_depth as f64;
+    let inner = depth as f64 * band;
+    let outer = (depth + 1) as f64 * band;
+    let span = end - start;
+    let mut cursor = start;
+    for (i, kid) in kids.iter().enumerate() {
+        let frac = kid.size_bytes as f64 / total as f64;
+        // 最后一项直接取父区间的终点，避免浮点累积误差导致同层角度和 != 2π
+        let kid_end = if i + 1 == kids.len() { end } else { cursor + span * frac };
+        let color = if depth == 0 { i } else { parent_color };
+        out.push(SunburstSegment {
+            name: kid.name.clone(),
+            path: kid.path.clone(),
+            size_bytes: kid.size_bytes,
+            file_count: kid.file_count,
+            depth,
+            start_angle: cursor,
+            end_angle: kid_end,
+            inner_radius: inner,
+            outer_radius: outer,
+            color_index: color,
+        });
+        sunburst_recurse(kid, depth + 1, max_depth, cap, cursor, kid_end, color, out);
+        cursor = kid_end;
+    }
+}
+
+/// 把目录树转成旭日图扇区列表。
+#[tauri::command]
+pub fn sunburst_segments(tree: StorageNode, max_depth: usize, max_items: usize) -> Vec<SunburstSegment> {
+    let max_depth = if max_depth == 0 { 3 } else { max_depth.clamp(1, 6) };
+    let cap = if max_items == 0 { 20 } else { max_items.clamp(2, 100) };
+    let mut root = tree;
+    // 与 treemap 一致：跳过 / → Users → jindy 这类单链，直接展示有分支的层
+    for _ in 0..6 {
+        if root.children.len() == 1 && !root.children[0].children.is_empty() {
+            root = root.children.remove(0);
+        } else {
+            break;
+        }
+    }
+    let mut out = Vec::new();
+    sunburst_recurse(&root, 0, max_depth, cap, 0.0, std::f64::consts::PI * 2.0, 0, &mut out);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1147,6 +1252,81 @@ mod integration_tests {
             assert!(Path::new("/etc/hosts").exists(), "系统文件必须保持原样");
         }
         let _ = fs::remove_dir_all(&root);
+    }
+
+    fn sunburst_test_tree() -> StorageNode {
+        let entries = vec![
+            ("/Users/me/Models/a.gguf".to_string(), 100u64),
+            ("/Users/me/Models/b.gguf".to_string(), 50),
+            ("/Users/me/Docs/c.pdf".to_string(), 20),
+            ("/Users/me/Downloads/d.zip".to_string(), 30),
+        ];
+        build_storage_tree(&entries, 4)
+    }
+
+    #[test]
+    fn sunburst_root_ring_spans_full_circle() {
+        let segs = sunburst_segments(sunburst_test_tree(), 3, 20);
+        let root: Vec<&SunburstSegment> = segs.iter().filter(|s| s.depth == 0).collect();
+        assert_eq!(root.len(), 3, "Models / Docs / Downloads 三个分支");
+        let total: f64 = root.iter().map(|s| s.end_angle - s.start_angle).sum();
+        assert!((total - std::f64::consts::PI * 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn sunburst_children_stay_inside_parent_angles_and_rings() {
+        let segs = sunburst_segments(sunburst_test_tree(), 3, 20);
+        for parent in segs.iter().filter(|s| s.depth == 0) {
+            for child in segs.iter().filter(|s| s.depth == 1 && s.color_index == parent.color_index) {
+                assert!(child.start_angle >= parent.start_angle - 1e-9);
+                assert!(child.end_angle <= parent.end_angle + 1e-9);
+                assert!((child.inner_radius - parent.outer_radius).abs() < 1e-9);
+            }
+        }
+    }
+
+    #[test]
+    fn sunburst_coordinates_are_bounded() {
+        let segs = sunburst_segments(sunburst_test_tree(), 4, 20);
+        assert!(!segs.is_empty());
+        for s in &segs {
+            assert!(s.start_angle >= 0.0 && s.start_angle <= std::f64::consts::PI * 2.0);
+            assert!(s.end_angle >= s.start_angle && s.end_angle <= std::f64::consts::PI * 2.0 + 1e-9);
+            assert!(s.inner_radius >= 0.0 && s.inner_radius < s.outer_radius);
+            assert!(s.outer_radius <= 1.0 + 1e-9);
+        }
+    }
+
+    #[test]
+    fn sunburst_honors_max_depth() {
+        let segs = sunburst_segments(sunburst_test_tree(), 2, 20);
+        assert!(segs.iter().all(|s| s.depth < 2));
+        assert!(segs.iter().any(|s| s.depth == 1));
+    }
+
+    #[test]
+    fn sunburst_caps_items_without_losing_angles() {
+        let entries: Vec<(String, u64)> = (0..12)
+            .map(|i| (format!("/Users/me/Dir{}/file.bin", i), 100 - i))
+            .collect();
+        let segs = sunburst_segments(build_storage_tree(&entries, 4), 2, 5);
+        let root: Vec<&SunburstSegment> = segs.iter().filter(|s| s.depth == 0).collect();
+        assert_eq!(root.len(), 5, "4 个最大分支 + 1 个「其他」");
+        assert!(root.iter().any(|s| s.name.starts_with("其他")));
+        let total: f64 = root.iter().map(|s| s.end_angle - s.start_angle).sum();
+        assert!((total - std::f64::consts::PI * 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn sunburst_skips_single_chain_root() {
+        let entries = vec![
+            ("/Users/me/Projects/A/a.bin".to_string(), 60u64),
+            ("/Users/me/Projects/B/b.bin".to_string(), 40),
+        ];
+        let segs = sunburst_segments(build_storage_tree(&entries, 4), 2, 20);
+        assert!(segs.iter().any(|s| s.name == "A"));
+        assert!(segs.iter().any(|s| s.name == "B"));
+        assert!(segs.iter().all(|s| s.name != "me" && s.name != "Users"));
     }
 }
 
