@@ -44,19 +44,19 @@ const CATEGORY_LABELS: Record<string, string> = {
   app: '应用缓存',
 };
 
+const CATEGORY_ICONS: Record<string, string> = {
+  system: '🧹',
+  browser: '🌐',
+  developer: '🛠️',
+  container: '📦',
+  ai: '🤖',
+  app: '🧩',
+};
+
 const RISK_META: Record<string, { label: string; cls: string }> = {
-  safe: {
-    label: '安全',
-    cls: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300',
-  },
-  caution: {
-    label: '谨慎',
-    cls: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300',
-  },
-  high: {
-    label: '高风险',
-    cls: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300',
-  },
+  safe: { label: '安全', cls: 'bg-green-100 text-green-700' },
+  caution: { label: '谨慎', cls: 'bg-amber-100 text-amber-700' },
+  high: { label: '高风险', cls: 'bg-red-100 text-red-700' },
 };
 
 function formatSize(bytes: number): string {
@@ -88,8 +88,7 @@ export default function DeepClean() {
   const [customError, setCustomError] = useState('');
   const [customResult, setCustomResult] = useState('');
 
-  /// 智能建议：只默认勾选明确标记为可自动清理的低风险缓存，
-  /// 浏览器缓存等虽标 safe 但可能承载登录态/离线数据的规则不盲选。
+  /// 智能建议：只默认勾选明确标记为可自动清理的低风险缓存。
   const smartIds = (data: CleanItem[]) => {
     const auto = data.filter((i) => i.exists && i.auto_clean);
     const source = auto.length ? auto : data.filter((i) => i.exists && i.risk === 'safe');
@@ -102,7 +101,6 @@ export default function DeepClean() {
     setResult(null);
     try {
       const data = await invoke<CleanItem[]>('scan_clean_items');
-      // 按实测占用降序：最大的可清理项排在最前，智能建议也按同一顺序呈现
       const sorted = [...data].sort((a, b) => b.size_bytes - a.size_bytes);
       setItems(sorted);
       setSelected(smartIds(sorted));
@@ -174,7 +172,6 @@ export default function DeepClean() {
     });
   };
 
-  /// 智能建议项单独置顶，组内仍按实测占用降序；其余项在后，同样按大小排。
   const recommendedIds = useMemo(() => smartIds(items), [items]);
   const visible = items
     .filter((item) => category === 'all' || item.category === category)
@@ -188,6 +185,8 @@ export default function DeepClean() {
   const selectedBytes = items
     .filter((i) => selected.has(i.id))
     .reduce((sum, i) => sum + i.size_bytes, 0);
+  const activeCategoryItems = items.filter((i) => category === 'all' || i.category === category);
+  const activeCategoryBytes = activeCategoryItems.reduce((s, i) => s + i.size_bytes, 0);
 
   const clean = async () => {
     if (selected.size === 0) return;
@@ -205,293 +204,238 @@ export default function DeepClean() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="flex min-h-0 flex-col gap-4 pb-24">
+      {/* 标题栏 */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">深度清理</h2>
-          <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-            按可审计规则扫描缓存与构建产物；智能建议项置顶、组内按实测占用从大到小排列；所有清理都移到废纸篓，可恢复
+          <h2 className="text-xl font-semibold text-[#3d3228]">深度清理</h2>
+          <p className="mt-0.5 text-xs text-[#9a8a76]">
+            按可审计规则扫描缓存与构建产物，所有清理都移到废纸篓，可恢复
           </p>
         </div>
         <button
           onClick={() => void scan()}
           disabled={loading || cleaning}
-          className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 transition-colors"
+          className="rounded-lg border border-[#e4d7c5] bg-white px-3.5 py-1.5 text-xs font-medium text-[#6b5c4b] hover:bg-[#faf4ea] disabled:opacity-50"
         >
           {loading ? '扫描中...' : '重新扫描'}
         </button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
-          <p className="text-xs text-gray-500 dark:text-gray-400">命中规则</p>
-          <p className="text-2xl font-semibold text-gray-900 dark:text-white mt-1">
-            {items.filter((i) => i.exists).length} / {items.length}
-          </p>
-        </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
-          <p className="text-xs text-gray-500 dark:text-gray-400">可清理空间</p>
-          <p className="text-2xl font-semibold text-gray-900 dark:text-white mt-1">{formatSize(totalBytes)}</p>
-        </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
-          <p className="text-xs text-gray-500 dark:text-gray-400">已选中</p>
-          <p className="text-2xl font-semibold text-blue-600 dark:text-blue-400 mt-1">
-            {formatSize(selectedBytes)}
-          </p>
-        </div>
-      </div>
-
       {result && (
-        <div className="rounded-lg border border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20 p-4 text-sm text-green-800 dark:text-green-200 whitespace-pre-line">
+        <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-xs text-green-800 whitespace-pre-line">
           {result.message}
         </div>
       )}
       {error && (
-        <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 p-4 text-sm text-red-700 dark:text-red-300">
-          {error}
-        </div>
+        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</div>
       )}
 
-      {/* 自定义扫描面板 */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
+      {/* 自定义扫描：默认收起 */}
+      <div className="rounded-xl border border-[#e8ddce] bg-white">
         <button
           onClick={() => setCustomOpen((v) => !v)}
-          className="w-full px-4 py-3 text-left flex items-center justify-between"
+          className="flex w-full items-center justify-between px-4 py-2.5 text-left"
         >
-          <span>
-            <span className="font-medium text-gray-900 dark:text-white">自定义扫描</span>
-            <span className="text-xs text-gray-500 dark:text-gray-400 ml-2">按目录 / 文件名 / 大小 / 修改时间找残留，只读扫描</span>
+          <span className="text-xs text-[#6b5c4b]">
+            <b className="font-semibold text-[#3d3228]">自定义扫描</b>
+            <span className="ml-2 text-[#9a8a76]">按目录 / 文件名 / 大小 / 修改时间找残留，只读扫描</span>
           </span>
-          <span className="text-gray-400">{customOpen ? '收起 ▲' : '展开 ▼'}</span>
+          <span className="text-[11px] text-[#9a8a76]">{customOpen ? '收起 ▲' : '展开 ▼'}</span>
         </button>
         {customOpen && (
-          <div className="px-4 pb-4 border-t border-gray-100 dark:border-gray-700">
-            <div className="flex flex-wrap gap-3 mt-4">
-              <label className="flex-1 min-w-[220px]">
-                <span className="block text-xs text-gray-500 mb-1">扫描根目录</span>
-                <input
-                  value={customRoot}
-                  onChange={(e) => setCustomRoot(e.target.value)}
-                  placeholder="~/Library/Caches"
-                  className="w-full px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-white"
-                />
+          <div className="border-t border-[#f0e8dc] px-4 pb-4 pt-3">
+            <div className="flex flex-wrap gap-3">
+              <label className="min-w-[220px] flex-1">
+                <span className="mb-1 block text-[11px] text-[#9a8a76]">扫描根目录</span>
+                <input value={customRoot} onChange={(e) => setCustomRoot(e.target.value)} placeholder="~/Library/Caches" className="w-full rounded-lg border border-[#e4d7c5] bg-white px-3 py-1.5 text-xs text-[#3d3228]" />
               </label>
-              <label className="flex-1 min-w-[160px]">
-                <span className="block text-xs text-gray-500 mb-1">文件名关键词（留空=全部）</span>
-                <input
-                  value={customKeyword}
-                  onChange={(e) => setCustomKeyword(e.target.value)}
-                  placeholder="如 log / cache"
-                  className="w-full px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-white"
-                />
+              <label className="min-w-[160px] flex-1">
+                <span className="mb-1 block text-[11px] text-[#9a8a76]">文件名关键词（留空=全部）</span>
+                <input value={customKeyword} onChange={(e) => setCustomKeyword(e.target.value)} placeholder="如 log / cache" className="w-full rounded-lg border border-[#e4d7c5] bg-white px-3 py-1.5 text-xs text-[#3d3228]" />
+              </label>
+              <label className="w-24">
+                <span className="mb-1 block text-[11px] text-[#9a8a76]">最小 MB</span>
+                <input type="number" min="0" value={customMinMb} onChange={(e) => setCustomMinMb(e.target.value)} className="w-full rounded-lg border border-[#e4d7c5] bg-white px-3 py-1.5 text-xs text-[#3d3228]" />
               </label>
               <label className="w-28">
-                <span className="block text-xs text-gray-500 mb-1">最小 MB</span>
-                <input
-                  type="number"
-                  min="0"
-                  value={customMinMb}
-                  onChange={(e) => setCustomMinMb(e.target.value)}
-                  className="w-full px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-white"
-                />
+                <span className="mb-1 block text-[11px] text-[#9a8a76]">N 天未修改</span>
+                <input type="number" min="0" value={customAge} onChange={(e) => setCustomAge(e.target.value)} className="w-full rounded-lg border border-[#e4d7c5] bg-white px-3 py-1.5 text-xs text-[#3d3228]" />
               </label>
-              <label className="w-32">
-                <span className="block text-xs text-gray-500 mb-1">N 天未修改</span>
-                <input
-                  type="number"
-                  min="0"
-                  value={customAge}
-                  onChange={(e) => setCustomAge(e.target.value)}
-                  className="w-full px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-white"
-                />
-              </label>
-              <button
-                onClick={() => void runCustomScan()}
-                disabled={customLoading}
-                className="self-end px-4 py-1.5 rounded-lg text-sm bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
-              >
+              <button onClick={() => void runCustomScan()} disabled={customLoading} className="self-end rounded-lg bg-orange-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-orange-700 disabled:opacity-50">
                 {customLoading ? '扫描中...' : '开始扫描'}
               </button>
             </div>
-            <p className="text-[11px] text-gray-400 mt-2">
-              最多返回 100 个文件，不扫描符号链接，不递归到 6 层以下；系统关键目录与用户主目录整体禁止作为根目录。
-            </p>
-
-            {customError && <p className="mt-3 text-sm text-red-600 dark:text-red-400">{customError}</p>}
-            {customResult && <p className="mt-3 text-sm text-green-600 dark:text-green-400">{customResult}</p>}
-
+            <p className="mt-2 text-[10px] text-[#b0a08b]">最多返回 100 个文件，不扫描符号链接；系统关键目录与用户主目录整体禁止作为根目录。</p>
+            {customError && <p className="mt-2 text-xs text-red-600">{customError}</p>}
+            {customResult && <p className="mt-2 text-xs text-green-600">{customResult}</p>}
             {customItems.length > 0 && (
               <>
-                <div className="mt-4 flex items-center gap-3">
-                  <span className="text-sm text-gray-600 dark:text-gray-300">
-                    命中 {customItems.length} 个文件，已选 {customSelected.size} 个（约 {formatSize(customItems.filter((i) => customSelected.has(i.path)).reduce((s, i) => s + i.size_bytes, 0))}）
-                  </span>
-                  <button
-                    onClick={() => void cleanCustom()}
-                    disabled={customSelected.size === 0}
-                    className="ml-auto px-4 py-1.5 rounded-lg text-sm bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
-                  >
-                    移到废纸篓
-                  </button>
+                <div className="mt-3 flex items-center gap-3">
+                  <span className="text-xs text-[#6b5c4b]">命中 {customItems.length} 个，已选 {customSelected.size} 个（约 {formatSize(customItems.filter((i) => customSelected.has(i.path)).reduce((s, i) => s + i.size_bytes, 0))}）</span>
+                  <button onClick={() => void cleanCustom()} disabled={customSelected.size === 0} className="ml-auto rounded-lg bg-orange-600 px-3 py-1.5 text-xs text-white hover:bg-orange-700 disabled:opacity-50">移到废纸篓</button>
                 </div>
-                <div className="mt-3 max-h-80 overflow-y-auto rounded-lg border border-gray-100 dark:border-gray-700">
+                <div className="mt-2 max-h-72 overflow-y-auto rounded-lg border border-[#f0e8dc]">
                   {customItems.map((item) => (
-                    <label
-                      key={item.path}
-                      className={`flex items-center gap-3 px-3 py-2 border-b last:border-b-0 border-gray-100 dark:border-gray-700 cursor-pointer ${
-                        customSelected.has(item.path) ? 'bg-red-50 dark:bg-red-900/20' : ''
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={customSelected.has(item.path)}
-                        onChange={() => toggleCustom(item.path)}
-                        className="w-4 h-4 accent-blue-600"
-                      />
-                      <span className="flex-1 min-w-0">
-                        <span className="block text-sm text-gray-900 dark:text-white truncate">{item.name}</span>
-                        <span className="block text-xs text-gray-500 dark:text-gray-400 truncate" title={item.path}>{item.path}</span>
+                    <label key={item.path} className={`flex items-center gap-3 border-b border-[#f5efe6] px-3 py-2 last:border-b-0 ${customSelected.has(item.path) ? 'bg-orange-50' : ''}`}>
+                      <input type="checkbox" checked={customSelected.has(item.path)} onChange={() => toggleCustom(item.path)} className="h-4 w-4 accent-orange-600" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs text-[#3d3228]">{item.name}</span>
+                        <span className="block truncate text-[10px] text-[#9a8a76]" title={item.path}>{item.path}</span>
                       </span>
                       <span className="shrink-0 text-right">
-                        <span className="block text-sm text-gray-700 dark:text-gray-200">{formatSize(item.size_bytes)}</span>
-                        <span className="block text-[11px] text-gray-400">{item.age_days} 天未改</span>
+                        <span className="block text-xs text-[#3d3228]">{formatSize(item.size_bytes)}</span>
+                        <span className="block text-[10px] text-[#b0a08b]">{item.age_days} 天未改</span>
                       </span>
                     </label>
                   ))}
                 </div>
               </>
             )}
-            {!customLoading && customItems.length === 0 && !customError && (
-              <p className="mt-3 text-sm text-gray-400 text-center py-4">尚未扫描，或没有符合条件的文件</p>
-            )}
           </div>
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          onClick={() => setCategory('all')}
-          className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${
-            category === 'all'
-              ? 'bg-blue-600 text-white'
-              : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
-          }`}
-        >
-          全部
-        </button>
-        {categories.map((c) => (
+      {/* 主内容：左类别 + 右条目 */}
+      <div className="flex min-h-[420px] flex-1 flex-col overflow-hidden rounded-xl border border-[#e8ddce] bg-white md:flex-row">
+        {/* 左侧类别列表 */}
+        <div className="w-full shrink-0 border-b border-[#f0e8dc] md:w-52 md:border-b-0 md:border-r">
           <button
-            key={c}
-            onClick={() => setCategory(c)}
-            className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${
-              category === c
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
+            onClick={() => setCategory('all')}
+            className={`flex w-full items-center gap-2 px-3 py-2.5 text-left text-xs ${
+              category === 'all' ? 'border-l-[3px] border-orange-500 bg-orange-50 font-semibold text-orange-700' : 'text-[#6b5c4b] hover:bg-[#faf4ea]'
             }`}
           >
-            {CATEGORY_LABELS[c] || c}
+            <span className="text-sm">🗂️</span>
+            <span className="min-w-0 flex-1 truncate">全部规则</span>
+            <span className="text-[10px] text-[#a08e7a]">{items.filter((i) => i.exists).length} 项</span>
           </button>
-        ))}
-        <div className="ml-auto flex gap-2">
-          <button
-            onClick={() => setSelected(smartIds(items))}
-            className="px-3 py-1.5 rounded-lg text-sm border border-green-300 dark:border-green-700 text-green-700 dark:text-green-300 hover:bg-green-50 dark:hover:bg-green-900/20"
-            title="只勾选明确标记为可自动清理的低风险缓存，浏览器缓存等不盲选"
-          >
-            智能建议
-          </button>
-          <button
-            onClick={() =>
-              setSelected(new Set(items.filter((i) => i.exists && i.risk === 'safe').map((i) => i.id)))
-            }
-            className="px-3 py-1.5 rounded-lg text-sm border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700"
-          >
-            仅选安全项
-          </button>
-          <button
-            onClick={() => void clean()}
-            disabled={selected.size === 0 || cleaning}
-            className="px-4 py-1.5 rounded-lg text-sm bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 transition-colors"
-          >
-            {cleaning ? '清理中...' : `清理所选 (${selected.size})`}
-          </button>
+          {categories.map((c) => {
+            const list = items.filter((i) => i.category === c);
+            const bytes = list.reduce((s, i) => s + i.size_bytes, 0);
+            const active = category === c;
+            return (
+              <button
+                key={c}
+                onClick={() => setCategory(c)}
+                className={`flex w-full items-center gap-2 px-3 py-2.5 text-left text-xs ${
+                  active ? 'border-l-[3px] border-orange-500 bg-orange-50 font-semibold text-orange-700' : 'text-[#6b5c4b] hover:bg-[#faf4ea]'
+                }`}
+              >
+                <span className="text-sm">{CATEGORY_ICONS[c] || '📁'}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{CATEGORY_LABELS[c] || c}</span>
+                  <span className="block text-[10px] text-[#a08e7a]">{list.length} 项 · {formatSize(bytes)}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 右侧条目 */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex items-center gap-3 border-b border-[#f0e8dc] px-4 py-2.5">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-[#3d3228]">
+                {category === 'all' ? '全部可清理项' : CATEGORY_LABELS[category] || category}
+              </p>
+              <p className="mt-0.5 text-[10px] text-[#a08e7a]">
+                已选 {formatSize(selectedBytes)} / 当前分类可清理 {formatSize(activeCategoryBytes)}
+              </p>
+            </div>
+            <button
+              onClick={() => setSelected((prev) => {
+                const next = new Set(prev);
+                const ids = activeCategoryItems.filter((i) => i.exists).map((i) => i.id);
+                const allOn = ids.every((id) => next.has(id));
+                for (const id of ids) { if (allOn) next.delete(id); else next.add(id); }
+                return next;
+              })}
+              className="ml-auto shrink-0 rounded-md border border-[#e4d7c5] px-2.5 py-1 text-[11px] text-[#6b5c4b] hover:bg-[#faf4ea]"
+            >
+              {activeCategoryItems.filter((i) => i.exists).every((i) => selected.has(i.id)) ? '取消全选' : '全选'}
+            </button>
+          </div>
+
+          <div className="max-h-[520px] flex-1 overflow-y-auto">
+            {loading ? (
+              <p className="py-16 text-center text-xs text-[#9a8a76]">正在扫描规则与实测占用...</p>
+            ) : visible.length === 0 ? (
+              <p className="py-16 text-center text-xs text-[#9a8a76]">该分类下没有扫描结果</p>
+            ) : (
+              visible.map((item, vi) => {
+                const risk = RISK_META[item.risk] || { label: item.risk, cls: 'bg-gray-100 text-gray-600' };
+                const showDivider = vi > 0 && recommendedIds.has(item.id) && !recommendedIds.has(visible[vi - 1].id);
+                return (
+                  <Fragment key={item.id}>
+                    {showDivider && (
+                      <div className="flex items-center gap-3 px-4 py-2 text-[10px] text-[#b0a08b]">
+                        <span className="h-px flex-1 bg-[#efe5d7]" />
+                        以下项未纳入智能建议
+                        <span className="h-px flex-1 bg-[#efe5d7]" />
+                      </div>
+                    )}
+                    <div className={`flex items-start gap-3 border-b border-[#f5efe6] px-4 py-3 ${selected.has(item.id) ? 'bg-orange-50/40' : ''}`}>
+                      <input
+                        type="checkbox"
+                        checked={selected.has(item.id)}
+                        onChange={() => toggle(item.id)}
+                        disabled={!item.exists}
+                        className="mt-0.5 h-4 w-4 accent-orange-600"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-medium text-[#3d3228]">{item.name}</span>
+                          <span className={`rounded px-1.5 py-0.5 text-[10px] ${risk.cls}`}>{risk.label}</span>
+                          {!item.exists && <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] text-gray-500">本机未发现</span>}
+                        </div>
+                        <p className="mt-0.5 truncate text-[11px] text-[#9a8a76]">{item.description}</p>
+                        <button
+                          onClick={() => setExpanded(expanded === item.id ? null : item.id)}
+                          className="mt-1 text-[11px] text-orange-700 hover:underline"
+                        >
+                          {expanded === item.id ? '收起路径' : `查看路径 (${item.matched_paths.length})`}
+                        </button>
+                        {expanded === item.id && (
+                          <div className="mt-1.5 space-y-0.5">
+                            {item.matched_paths.length
+                              ? item.matched_paths.map((p) => <p key={p} className="break-all font-mono text-[10px] text-[#9a8a76]">{p}</p>)
+                              : <p className="text-[10px] text-[#9a8a76]">该规则当前没有命中的路径</p>}
+                          </div>
+                        )}
+                        <ItemInsight kind="clean" id={item.id} label={item.name} compact />
+                      </div>
+                      <button onClick={() => setExpanded(expanded === item.id ? null : item.id)} className="shrink-0 text-right">
+                        <span className="block text-xs font-semibold text-[#3d3228]">{formatSize(item.size_bytes)}</span>
+                        <span className="block text-[10px] text-[#b0a08b]">{expanded === item.id ? '收起' : '详情'}</span>
+                      </button>
+                    </div>
+                  </Fragment>
+                );
+              })
+            )}
+          </div>
         </div>
       </div>
 
-      <div className="space-y-3">
-        {visible.map((item, vi) => {
-          const risk = RISK_META[item.risk] || { label: item.risk, cls: 'bg-gray-100 text-gray-600' };
-          const showDivider =
-            vi > 0 && recommendedIds.has(item.id) && !recommendedIds.has(visible[vi - 1].id);
-          return (
-            <Fragment key={item.id}>
-            {showDivider && (
-              <div className="flex items-center gap-3 pt-2 text-xs text-gray-400 dark:text-gray-500">
-                <span className="flex-1 h-px bg-gray-200 dark:bg-gray-700" />
-                以下项未纳入智能建议
-                <span className="flex-1 h-px bg-gray-200 dark:bg-gray-700" />
-              </div>
-            )}
-            <div
-              className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4"
-            >
-              <div className="flex items-start gap-3">
-                <input
-                  type="checkbox"
-                  checked={selected.has(item.id)}
-                  onChange={() => toggle(item.id)}
-                  disabled={!item.exists}
-                  className="mt-1 w-4 h-4 accent-blue-600"
-                />
-                <div className="flex-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-gray-900 dark:text-white">{item.name}</span>
-                    <span className={`text-[11px] px-2 py-0.5 rounded ${risk.cls}`}>{risk.label}</span>
-                    <span className="text-[11px] px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300">
-                      {CATEGORY_LABELS[item.category] || item.category}
-                    </span>
-                    {!item.exists && (
-                      <span className="text-[11px] px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400">
-                        本机未发现
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">{item.description}</p>
-                  <button
-                    onClick={() => setExpanded(expanded === item.id ? null : item.id)}
-                    className="text-xs text-blue-600 dark:text-blue-400 mt-2 hover:underline"
-                  >
-                    {expanded === item.id ? '收起路径' : `查看路径 (${item.matched_paths.length})`}
-                  </button>
-                  {expanded === item.id && (
-                    <div className="mt-2 space-y-1">
-                      {item.matched_paths.length ? (
-                        item.matched_paths.map((p) => (
-                          <p key={p} className="text-xs font-mono text-gray-500 dark:text-gray-400 break-all">
-                            {p}
-                          </p>
-                        ))
-                      ) : (
-                        <p className="text-xs text-gray-500 dark:text-gray-400">该规则当前没有命中的路径</p>
-                      )}
-                    </div>
-                  )}
-                  <ItemInsight kind="clean" id={item.id} label={item.name} compact />
-                </div>
-                <div className="text-right shrink-0">
-                  <p className="font-semibold text-gray-900 dark:text-white">{formatSize(item.size_bytes)}</p>
-                  <p className="text-xs text-gray-400 dark:text-gray-500">实测占用</p>
-                </div>
-              </div>
-            </div>
-            </Fragment>
-          );
-        })}
-        {!loading && visible.length === 0 && (
-          <div className="text-center py-12 text-gray-500 dark:text-gray-400">
-            没有扫描结果，试试重新扫描
-          </div>
-        )}
+      {/* 底部固定操作条 */}
+      <div className="fixed bottom-0 left-44 right-0 z-20 flex items-center gap-4 border-t border-[#e8ddce] bg-[#fffdf9]/95 px-5 py-3 backdrop-blur">
+        <span className="text-xs text-[#6b5c4b]">已选择 <b className="text-[#3d3228]">{selected.size}</b> 项</span>
+        <span className="text-xs text-[#6b5c4b]">预计释放 <b className="text-orange-700">{formatSize(selectedBytes)}</b></span>
+        <span className="ml-auto text-[11px] text-[#a08e7a]">共发现 {items.filter((i) => i.exists).length} 项 · {formatSize(totalBytes)}</span>
+        <button
+          onClick={() => setSelected(smartIds(items))}
+          className="rounded-lg border border-[#e4d7c5] bg-white px-3 py-1.5 text-xs text-[#6b5c4b] hover:bg-[#faf4ea]"
+        >
+          智能推荐
+        </button>
+        <button
+          onClick={() => void clean()}
+          disabled={selected.size === 0 || cleaning}
+          className="rounded-lg bg-orange-600 px-6 py-2 text-xs font-semibold text-white hover:bg-orange-700 disabled:opacity-40"
+        >
+          {cleaning ? '清理中...' : '清理'}
+        </button>
       </div>
     </div>
   );

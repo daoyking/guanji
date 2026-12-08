@@ -1,8 +1,17 @@
 //! 系统托盘：菜单（打开棱镜 / 退出），配合窗口关闭时「隐藏到托盘」的行为，
 //! 让应用可以在后台常驻，通过托盘图标重新唤起。
 
-use tauri::{App, Manager, WindowEvent, tray::TrayIconBuilder, menu::Menu, menu::MenuItem};
+use tauri::{App, AppHandle, Manager, WindowEvent, tray::TrayIconBuilder, menu::Menu, menu::MenuItem};
 use tauri::include_image;
+
+/// 显示并聚焦主窗口；托盘菜单、Dock 点击、Cmd+Tab 恢复都走这里。
+pub fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
 
 /// 创建并安装系统托盘图标与菜单。在 setup 中调用一次。
 pub fn install_tray(app: &App) -> Result<(), String> {
@@ -21,12 +30,7 @@ pub fn install_tray(app: &App) -> Result<(), String> {
         .tooltip("棱镜 Prism · 点击打开")
         .show_menu_on_left_click(true)
         .on_menu_event(move |app, event| match event.id.as_ref() {
-            "open-main" => {
-                if let Some(window) = app.get_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
-            }
+            "open-main" => show_main_window(app),
             "quit" => {
                 app.exit(0);
             }

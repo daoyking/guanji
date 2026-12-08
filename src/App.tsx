@@ -47,15 +47,21 @@ export default function App() {
     window.location.hash = page;
     setCurrentPage(page);
   };
+  // v0.27 一次性迁移到 MangoDisk 暖色浅主题；之后尊重用户在设置里的手动切换。
+  // Rust 侧在页面加载前注入 DB 中的主题，React 挂载后这里的 effect 会按 localStorage 覆盖，顺序正确。
   const [isDark, setIsDark] = useState<boolean>(() => {
-    // Read from localStorage (persisted by Settings) or system preference
-    return localStorage.getItem('guanji-theme') === 'dark' || 
-      (!localStorage.getItem('guanji-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    if (!localStorage.getItem('prism-theme-v27')) return false;
+    return localStorage.getItem('guanji-theme') === 'dark';
   });
 
-  // On mount: restore theme to <html> so no flash occurs
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', isDark);
+    if (!localStorage.getItem('prism-theme-v27')) {
+      localStorage.setItem('guanji-theme', 'light');
+      localStorage.setItem('prism-theme-v27', '1');
+      // 清掉旧版本残留的 hash，避免一进来就停在设置页而不是默认首页
+      window.history.replaceState(null, '', window.location.pathname);
+      setCurrentPage('agent');
+    }
   }, []);
 
   // Sync localStorage when user toggles

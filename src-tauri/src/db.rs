@@ -130,6 +130,18 @@ where
 }
 
 /// Synchronous getter for theme (used at startup before event loop)
+pub fn set_setting_inner(key: &str, value: &str) -> Result<(), String> {
+    with_db(|conn| {
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (:key, :value)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            rusqlite::params![key, value],
+        )?;
+        Ok(())
+    })
+    .map_err(|e| e.to_string())
+}
+
 pub fn get_setting_inner(key: &str) -> Result<String, String> {
     let conn = DB.get().ok_or("Database not initialized")?;
     let guard = conn.lock().map_err(|e| e.to_string())?;

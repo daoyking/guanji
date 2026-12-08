@@ -2,6 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use tauri::Manager;
+#[cfg(target_os = "macos")]
+use tauri::RunEvent;
 
 mod modules;
 mod db;
@@ -140,8 +142,20 @@ fn main() {
             // 系统托盘 + 关闭窗口隐藏到托盘（仅「退出」菜单才真正退出）
             modules::tray::install_close_to_tray(app);
             modules::tray::install_tray(app)?;
+            // 显式唤起主窗口，避免恢复会话时窗口处于隐藏状态导致看起来「切不出来」
+            modules::tray::show_main_window(app.handle());
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // 关闭窗口后应用隐藏到托盘；macOS 下点 Dock 图标或 Cmd+Tab 回到应用时，
+            // 如果没有可见窗口就会表现为「切不过去」，这里主动把主窗口恢复出来。
+            #[cfg(target_os = "macos")]
+            if let RunEvent::Reopen { has_visible_windows, .. } = event {
+                if !has_visible_windows {
+                    modules::tray::show_main_window(app);
+                }
+            }
+        });
 }
