@@ -562,6 +562,51 @@ fn quick_fingerprint(path: &Path) -> std::io::Result<(u64, u64)> {
 
 /// 判断一组文件是否真正重复：先按 (size, 采样指纹) 粗分组，组内再做全量哈希确认。
 /// 返回按浪费空间降序排列的重复组（每组 ≥2 个文件）。
+/// 从 SystemTime 的 Debug 串中取出秒级时间戳，用于「保留更新的一份」判据。
+fn modified_secs(entry: &FileEntry) -> i64 {
+    let s = &entry.modified;
+    let Some(i) = s.find("tv_sec:") else { return 0 };
+    s[i + 7..]
+        .split(|c: char| !c.is_ascii_digit())
+        .find(|p| !p.is_empty())
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(0)
+}
+
+/// 副本保留优先级评分：分数越低越应该保留。
+/// 优先保留正式目录、文件名干净的原件；下载/缓存目录与带副本后缀的优先删。
+fn keep_score(entry: &FileEntry) -> i32 {
+    let mut score = 0i32;
+    let path = entry.path.to_lowercase();
+    let name = entry.name.to_lowercase();
+
+    // 明显的副本命名：copy / (1) / 副本 / 2 等
+    let copy_marks = [" copy", "copy ", "(1)", "(2)", "(3)", "副本", " - 副本", "_copy", "-copy"];
+    if copy_marks.iter().any(|m| name.contains(m)) {
+        score += 6;
+    }
+    // 可再生/临时位置优先删
+    let disposable = ["/downloads/", "/caches/", "/cache/", "/temporaryitems/", "/tmp/", "/trash/"];
+    if disposable.iter().any(|p| path.contains(p)) {
+        score += 4;
+    }
+    // 路径越深越可能是中间产物
+    if PathBuf::from(&entry.path).components().count() > 6 {
+        score += 1;
+    }
+    score
+}
+
+/// 把每组里最该保留的一份排到首位，其余按评分与路径稳定排序。
+/// 同分时新修改的优先保留，再同分按路径字典序，保证结果确定。
+fn order_keep_first(group: &mut Vec<FileEntry>) {
+    group.sort_by(|a, b| {
+        keep_score(a).cmp(&keep_score(b))
+            .then_with(|| modified_secs(b).cmp(&modified_secs(a)))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+}
+
 fn group_duplicates(files: Vec<FileEntry>) -> Vec<Vec<FileEntry>> {
     use std::collections::HashMap;
     // 第一遍：采样指纹粗分组（只排除明显不同的文件）
@@ -589,6 +634,10 @@ fn group_duplicates(files: Vec<FileEntry>) -> Vec<Vec<FileEntry>> {
         }
     }
     let mut groups: Vec<Vec<FileEntry>> = final_groups.into_values().collect();
+    // 每组把最该保留的一份排到首位，前端默认保留它、其余可切换。
+    for group in &mut groups {
+        order_keep_first(group);
+    }
     groups.sort_by(|a, b| {
         let wa = (a.len() - 1) as f64 * a[0].size_mb;
         let wb = (b.len() - 1) as f64 * b[0].size_mb;
@@ -969,6 +1018,46 @@ pub fn sunburst_segments(tree: StorageNode, max_depth: usize, max_items: usize) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn dup_entry(path: &str, modified_sec: i64) -> FileEntry {
+        FileEntry {
+            path: path.to_string(),
+            name: PathBuf::from(path).file_name().unwrap().to_string_lossy().to_string(),
+            size_mb: 10.0,
+            modified: format!("SystemTime {{ tv_sec: {}, tv_nsec: 0 }}", modified_sec),
+        }
+    }
+
+    #[test]
+    fn duplicate_keep_score_prefers_original_over_copy_and_downloads() {
+        let original = dup_entry("/Users/me/Documents/report.pdf", 100);
+        let downloaded = dup_entry("/Users/me/Downloads/report (1).pdf", 200);
+        assert!(keep_score(&original) < keep_score(&downloaded));
+        assert_eq!(keep_score(&original), 0);
+        assert!(keep_score(&downloaded) >= 10);
+    }
+
+    #[test]
+    fn duplicate_order_puts_best_keep_candidate_first() {
+        let mut group = vec![
+            dup_entry("/Users/me/Downloads/photo (1).jpg", 300),
+            dup_entry("/Users/me/Pictures/photo.jpg", 100),
+            dup_entry("/Users/me/Caches/photo.jpg", 200),
+        ];
+        order_keep_first(&mut group);
+        assert_eq!(group[0].path, "/Users/me/Pictures/photo.jpg");
+        assert_eq!(modified_secs(&group[0]), 100);
+    }
+
+    #[test]
+    fn duplicate_order_prefers_newer_when_scores_tie() {
+        let mut group = vec![
+            dup_entry("/Users/me/Pictures/old.jpg", 100),
+            dup_entry("/Users/me/Pictures/new.jpg", 900),
+        ];
+        order_keep_first(&mut group);
+        assert_eq!(group[0].path, "/Users/me/Pictures/new.jpg");
+    }
 
     fn find_by_path<'a>(node: &'a StorageNode, path: &str) -> Option<&'a StorageNode> {
         if node.path == path { return Some(node); }

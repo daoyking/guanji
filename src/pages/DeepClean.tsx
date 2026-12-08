@@ -8,10 +8,23 @@ interface CleanItem {
   category: string;
   risk: string;
   description: string;
+  auto_clean?: boolean;
   path: string;
   matched_paths: string[];
   size_bytes: number;
   exists: boolean;
+}
+
+interface CustomItem {
+  path: string;
+  name: string;
+  size_bytes: number;
+  age_days: number;
+}
+
+interface TrashResult {
+  moved: string[];
+  failed: { path: string; reason: string }[];
 }
 
 interface CleanResult {
@@ -63,6 +76,26 @@ export default function DeepClean() {
   const [category, setCategory] = useState('all');
   const [expanded, setExpanded] = useState<string | null>(null);
 
+  // 自定义扫描（独立面板，清理复用 trash_files，不引入新命令）
+  const [customOpen, setCustomOpen] = useState(false);
+  const [customRoot, setCustomRoot] = useState('~/Library/Caches');
+  const [customKeyword, setCustomKeyword] = useState('');
+  const [customMinMb, setCustomMinMb] = useState('100');
+  const [customAge, setCustomAge] = useState('7');
+  const [customItems, setCustomItems] = useState<CustomItem[]>([]);
+  const [customSelected, setCustomSelected] = useState<Set<string>>(new Set());
+  const [customLoading, setCustomLoading] = useState(false);
+  const [customError, setCustomError] = useState('');
+  const [customResult, setCustomResult] = useState('');
+
+  /// 智能建议：只默认勾选明确标记为可自动清理的低风险缓存，
+  /// 浏览器缓存等虽标 safe 但可能承载登录态/离线数据的规则不盲选。
+  const smartIds = (data: CleanItem[]) => {
+    const auto = data.filter((i) => i.exists && i.auto_clean);
+    const source = auto.length ? auto : data.filter((i) => i.exists && i.risk === 'safe');
+    return new Set(source.map((i) => i.id));
+  };
+
   const scan = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -70,8 +103,7 @@ export default function DeepClean() {
     try {
       const data = await invoke<CleanItem[]>('scan_clean_items');
       setItems(data);
-      // 智能推荐：只默认勾选真实存在、风险为「安全」的项
-      setSelected(new Set(data.filter((i) => i.exists && i.risk === 'safe').map((i) => i.id)));
+      setSelected(smartIds(data));
     } catch (e) {
       setError(String(e));
       setItems([]);
@@ -89,6 +121,53 @@ export default function DeepClean() {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
+      return next;
+    });
+  };
+
+  const runCustomScan = async () => {
+    setCustomLoading(true);
+    setCustomError('');
+    setCustomResult('');
+    setCustomSelected(new Set());
+    try {
+      const result = await invoke<CustomItem[]>('custom_clean_scan', {
+        root: customRoot,
+        keyword: customKeyword,
+        minMb: Number(customMinMb) || 0,
+        maxAgeDays: Number(customAge) || 0,
+        limit: 100,
+      });
+      setCustomItems(result);
+      setCustomSelected(new Set(result.map((i) => i.path)));
+    } catch (e) {
+      setCustomError(String(e));
+      setCustomItems([]);
+    } finally {
+      setCustomLoading(false);
+    }
+  };
+
+  const cleanCustom = async () => {
+    const paths = Array.from(customSelected);
+    if (!paths.length) return;
+    if (!confirm(`确定把选中的 ${paths.length} 个文件移到废纸篓吗？可随时恢复。`)) return;
+    try {
+      const res = await invoke<TrashResult>('trash_files', { paths });
+      setCustomResult(
+        `已移到废纸篓 ${res.moved.length} 个${res.failed.length ? `，失败 ${res.failed.length} 个：${res.failed.map((f) => f.path.split('/').pop()).join('、')}` : ''}`
+      );
+      await runCustomScan();
+    } catch (e) {
+      setCustomError(String(e));
+    }
+  };
+
+  const toggleCustom = (path: string) => {
+    setCustomSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
       return next;
     });
   };
@@ -163,6 +242,122 @@ export default function DeepClean() {
         </div>
       )}
 
+      {/* 自定义扫描面板 */}
+      <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
+        <button
+          onClick={() => setCustomOpen((v) => !v)}
+          className="w-full px-4 py-3 text-left flex items-center justify-between"
+        >
+          <span>
+            <span className="font-medium text-gray-900 dark:text-white">自定义扫描</span>
+            <span className="text-xs text-gray-500 dark:text-gray-400 ml-2">按目录 / 文件名 / 大小 / 修改时间找残留，只读扫描</span>
+          </span>
+          <span className="text-gray-400">{customOpen ? '收起 ▲' : '展开 ▼'}</span>
+        </button>
+        {customOpen && (
+          <div className="px-4 pb-4 border-t border-gray-100 dark:border-gray-700">
+            <div className="flex flex-wrap gap-3 mt-4">
+              <label className="flex-1 min-w-[220px]">
+                <span className="block text-xs text-gray-500 mb-1">扫描根目录</span>
+                <input
+                  value={customRoot}
+                  onChange={(e) => setCustomRoot(e.target.value)}
+                  placeholder="~/Library/Caches"
+                  className="w-full px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-white"
+                />
+              </label>
+              <label className="flex-1 min-w-[160px]">
+                <span className="block text-xs text-gray-500 mb-1">文件名关键词（留空=全部）</span>
+                <input
+                  value={customKeyword}
+                  onChange={(e) => setCustomKeyword(e.target.value)}
+                  placeholder="如 log / cache"
+                  className="w-full px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-white"
+                />
+              </label>
+              <label className="w-28">
+                <span className="block text-xs text-gray-500 mb-1">最小 MB</span>
+                <input
+                  type="number"
+                  min="0"
+                  value={customMinMb}
+                  onChange={(e) => setCustomMinMb(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-white"
+                />
+              </label>
+              <label className="w-32">
+                <span className="block text-xs text-gray-500 mb-1">N 天未修改</span>
+                <input
+                  type="number"
+                  min="0"
+                  value={customAge}
+                  onChange={(e) => setCustomAge(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-white"
+                />
+              </label>
+              <button
+                onClick={() => void runCustomScan()}
+                disabled={customLoading}
+                className="self-end px-4 py-1.5 rounded-lg text-sm bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                {customLoading ? '扫描中...' : '开始扫描'}
+              </button>
+            </div>
+            <p className="text-[11px] text-gray-400 mt-2">
+              最多返回 100 个文件，不扫描符号链接，不递归到 6 层以下；系统关键目录与用户主目录整体禁止作为根目录。
+            </p>
+
+            {customError && <p className="mt-3 text-sm text-red-600 dark:text-red-400">{customError}</p>}
+            {customResult && <p className="mt-3 text-sm text-green-600 dark:text-green-400">{customResult}</p>}
+
+            {customItems.length > 0 && (
+              <>
+                <div className="mt-4 flex items-center gap-3">
+                  <span className="text-sm text-gray-600 dark:text-gray-300">
+                    命中 {customItems.length} 个文件，已选 {customSelected.size} 个（约 {formatSize(customItems.filter((i) => customSelected.has(i.path)).reduce((s, i) => s + i.size_bytes, 0))}）
+                  </span>
+                  <button
+                    onClick={() => void cleanCustom()}
+                    disabled={customSelected.size === 0}
+                    className="ml-auto px-4 py-1.5 rounded-lg text-sm bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
+                  >
+                    移到废纸篓
+                  </button>
+                </div>
+                <div className="mt-3 max-h-80 overflow-y-auto rounded-lg border border-gray-100 dark:border-gray-700">
+                  {customItems.map((item) => (
+                    <label
+                      key={item.path}
+                      className={`flex items-center gap-3 px-3 py-2 border-b last:border-b-0 border-gray-100 dark:border-gray-700 cursor-pointer ${
+                        customSelected.has(item.path) ? 'bg-red-50 dark:bg-red-900/20' : ''
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={customSelected.has(item.path)}
+                        onChange={() => toggleCustom(item.path)}
+                        className="w-4 h-4 accent-blue-600"
+                      />
+                      <span className="flex-1 min-w-0">
+                        <span className="block text-sm text-gray-900 dark:text-white truncate">{item.name}</span>
+                        <span className="block text-xs text-gray-500 dark:text-gray-400 truncate" title={item.path}>{item.path}</span>
+                      </span>
+                      <span className="shrink-0 text-right">
+                        <span className="block text-sm text-gray-700 dark:text-gray-200">{formatSize(item.size_bytes)}</span>
+                        <span className="block text-[11px] text-gray-400">{item.age_days} 天未改</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </>
+            )}
+            {!customLoading && customItems.length === 0 && !customError && (
+              <p className="mt-3 text-sm text-gray-400 text-center py-4">尚未扫描，或没有符合条件的文件</p>
+            )}
+          </div>
+        )}
+      </div>
+
       <div className="flex flex-wrap items-center gap-2">
         <button
           onClick={() => setCategory('all')}
@@ -188,6 +383,13 @@ export default function DeepClean() {
           </button>
         ))}
         <div className="ml-auto flex gap-2">
+          <button
+            onClick={() => setSelected(smartIds(items))}
+            className="px-3 py-1.5 rounded-lg text-sm border border-green-300 dark:border-green-700 text-green-700 dark:text-green-300 hover:bg-green-50 dark:hover:bg-green-900/20"
+            title="只勾选明确标记为可自动清理的低风险缓存，浏览器缓存等不盲选"
+          >
+            智能建议
+          </button>
           <button
             onClick={() =>
               setSelected(new Set(items.filter((i) => i.exists && i.risk === 'safe').map((i) => i.id)))

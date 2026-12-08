@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 use std::collections::HashSet;
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// 编译期由 build.rs 从 TOML 生成的规则定义。
 #[derive(Debug, Clone, Serialize)]
@@ -223,9 +223,194 @@ pub async fn apply_clean_items(ids: Vec<String>) -> Result<serde_json::Value, St
     }))
 }
 
+/// 自定义扫描命中项：只读结果。真正清理复用已注册的 trash_files，
+/// 不在 release 构建里引入新的 invoke 命令（历史上新命令曾被优化掉）。
+#[derive(Debug, Clone, Serialize)]
+pub struct CustomCleanItem {
+    pub path: String,
+    pub name: String,
+    pub size_bytes: u64,
+    pub age_days: u64,
+}
+
+/// 纯判据：关键词命中文件名（空关键词视为全部）、大小达标、修改时间足够旧。
+fn custom_match(
+    name: &str,
+    keyword: &str,
+    size_bytes: u64,
+    age_days: u64,
+    min_bytes: u64,
+    max_age_days: u64,
+) -> bool {
+    if size_bytes < min_bytes {
+        return false;
+    }
+    if max_age_days > 0 && age_days < max_age_days {
+        return false;
+    }
+    let kw = keyword.trim();
+    if kw.is_empty() {
+        return true;
+    }
+    name.to_lowercase().contains(&kw.to_lowercase())
+}
+
+/// 展开用户输入的根目录，并对系统关键目录做安全闸门。
+fn custom_scan_root(root: &str) -> Result<PathBuf, String> {
+    let raw = root.trim();
+    if raw.is_empty() {
+        return Err("请输入扫描根目录".into());
+    }
+    let path = if let Some(rest) = raw.strip_prefix("~/") {
+        dirs::home_dir().ok_or("无法定位用户目录")?.join(rest)
+    } else {
+        PathBuf::from(raw)
+    };
+    let canon = path.canonicalize().map_err(|e| format!("目录不可访问: {}", e))?;
+    if !canon.is_dir() {
+        return Err("扫描根目录必须是文件夹".into());
+    }
+    let system_roots = [
+        PathBuf::from("/System"),
+        PathBuf::from("/Library"),
+        PathBuf::from("/Applications"),
+        PathBuf::from("/usr"),
+        PathBuf::from("/bin"),
+        PathBuf::from("/sbin"),
+        PathBuf::from("/opt"),
+    ];
+    // macOS 上 canonicalize 会把 /Users 解析成 /System/Volumes/Data/Users，
+    // 先剥掉数据卷前缀，否则合法的用户缓存目录会被 /System 规则误拒。
+    let effective = canon.strip_prefix("/System/Volumes/Data").unwrap_or(&canon);
+    let home_canon = dirs::home_dir().and_then(|h| h.canonicalize().ok());
+    if effective == Path::new("/")
+        || system_roots.iter().any(|f| effective.starts_with(f))
+        || home_canon.as_ref().map(|h| canon == *h).unwrap_or(false)
+    {
+        return Err("出于安全考虑，不能把系统关键目录或用户主目录整体作为扫描根".into());
+    }
+    Ok(canon)
+}
+
+/// 自定义只读扫描：根目录 + 文件名关键词 + 最小大小 + 最少未修改天数。
+/// 只返回文件，不返回目录，避免误删整棵目录树；最多访问 2 万项、返回 limit 条。
+#[tauri::command]
+pub fn custom_clean_scan(
+    root: String,
+    keyword: String,
+    min_mb: f64,
+    max_age_days: u64,
+    limit: usize,
+) -> Result<Vec<CustomCleanItem>, String> {
+    if !min_mb.is_finite() || min_mb < 0.0 {
+        return Err("最小大小不合法".into());
+    }
+    let root = custom_scan_root(&root)?;
+    let min_bytes = (min_mb * 1_000_000.0) as u64;
+    let cap = limit.clamp(1, 200);
+    let mut stack = vec![(root, 0usize)];
+    let mut visited = 0usize;
+    let mut found: Vec<CustomCleanItem> = Vec::new();
+
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            visited = visited.saturating_add(1);
+            if visited > 20_000 {
+                break;
+            }
+            let path = entry.path();
+            // 不跟随符号链接，避免扫描范围意外扩大
+            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                if depth < 6 {
+                    stack.push((path, depth + 1));
+                }
+                continue;
+            }
+            let size = meta.len();
+            let age_days = meta
+                .modified()
+                .ok()
+                .and_then(|t| std::time::SystemTime::now().duration_since(t).ok())
+                .map(|d| d.as_secs() / 86_400)
+                .unwrap_or(0);
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            if custom_match(&name, &keyword, size, age_days, min_bytes, max_age_days) {
+                found.push(CustomCleanItem {
+                    path: path.to_string_lossy().to_string(),
+                    name,
+                    size_bytes: size,
+                    age_days,
+                });
+                if found.len() >= cap {
+                    break;
+                }
+            }
+        }
+        if found.len() >= cap || visited > 20_000 {
+            break;
+        }
+    }
+    found.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    Ok(found)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_match_respects_keyword_size_and_age() {
+        let base = (10 * 1_000_000u64, 30u64); // 10MB, 30 天未修改
+        assert!(custom_match("render.log", "RENDER", base.0, base.1, 1_000_000, 7));
+        assert!(!custom_match("render.log", "cache", base.0, base.1, 1_000_000, 7));
+        assert!(!custom_match("render.log", "", 500_000, base.1, 1_000_000, 0));
+        assert!(!custom_match("render.log", "", base.0, 2, 1_000_000, 7));
+        assert!(custom_match("render.log", "", base.0, 2, 1_000_000, 0));
+    }
+
+    #[test]
+    fn custom_scan_finds_only_matching_old_large_files() {
+        let base = std::env::temp_dir().join(format!("guanji_custom_scan_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&base).unwrap();
+        let big = base.join("render.log");
+        std::fs::write(&big, vec![0u8; 2_000_000]).unwrap();
+        let small = base.join("tiny.log");
+        std::fs::write(&small, b"x").unwrap();
+        let other = base.join("notes.txt");
+        std::fs::write(&other, vec![0u8; 2_000_000]).unwrap();
+
+        let found = custom_clean_scan(
+            base.to_string_lossy().to_string(),
+            "log".into(),
+            1.0,
+            0,
+            50,
+        )
+        .unwrap();
+        // 扫描结果路径来自 canonicalize 后的根目录，macOS 临时目录会被解析到 /private/var
+        let canon = base.canonicalize().unwrap();
+        assert!(found.iter().any(|i| i.path == canon.join("render.log").to_string_lossy()));
+        assert!(!found.iter().any(|i| i.path == canon.join("notes.txt").to_string_lossy()));
+        assert!(!found.iter().any(|i| i.path == canon.join("tiny.log").to_string_lossy()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn custom_scan_root_rejects_system_roots_but_allows_user_cache() {
+        assert!(custom_scan_root("/").is_err());
+        assert!(custom_scan_root("/System").is_err());
+        let home = dirs::home_dir().unwrap();
+        assert!(custom_scan_root(&home.to_string_lossy()).is_err());
+        let cache = home.join("Library/Caches");
+        if cache.is_dir() {
+            assert!(custom_scan_root(&format!("~/Library/Caches")).is_ok());
+        }
+    }
 
     fn item(id: &str, size: u64) -> CleanItem {
         CleanItem {

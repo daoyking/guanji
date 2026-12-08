@@ -12,10 +12,85 @@ pub struct AppEntry {
     pub name: String,
     pub path: String,
     pub size_mb: f64,
+    /// 关联用户数据（容器/缓存/偏好等）实测大小
+    pub data_size_mb: f64,
     pub category: String,
+    /// 是否有进程正在从该 .app 内运行
+    pub running: bool,
+    /// 系统内置应用（bundle id 为 com.apple.*）不允许卸载
+    pub uninstallable: bool,
+}
+
+/// 卸载前只读检查结果：每一项都是明确归属该应用的真实路径。
+#[derive(Serialize, Clone, Debug)]
+pub struct AppDataItem {
+    pub path: String,
+    pub name: String,
+    pub size_mb: f64,
+    /// 缓存 / 容器数据 / 偏好设置 / 应用数据 / 日志 / 其他
+    pub kind: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct AppInspect {
+    pub app_path: String,
+    pub app_size_mb: f64,
+    pub data_items: Vec<AppDataItem>,
+    pub data_size_mb: f64,
+    pub running: bool,
+    pub uninstallable: bool,
+    pub notes: Vec<String>,
 }
 
 const MB: u64 = 1_000_000;
+
+/// 一次刷新进程表，取出所有可执行文件路径，用于判断应用是否正在运行。
+fn running_app_exes() -> Vec<PathBuf> {
+    let mut sys = sysinfo::System::new_all();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, false);
+    let mut exes: Vec<PathBuf> = sys
+        .processes()
+        .values()
+        .filter_map(|p| p.exe().map(|e| e.to_path_buf()))
+        .collect();
+    exes.sort();
+    exes.dedup();
+    exes
+}
+
+/// 只要有进程可执行文件位于该 .app 包内，就认为应用正在运行。
+fn app_is_running(exes: &[PathBuf], app_path: &Path) -> bool {
+    let Ok(canon) = app_path.canonicalize() else { return false };
+    exes.iter().any(|exe| exe.starts_with(&canon))
+}
+
+/// 系统内置应用不允许卸载，用户自己装的应用允许。
+fn is_uninstallable(bundle_id: &str, path: &Path) -> bool {
+    if let Some(home) = dirs::home_dir() {
+        if path.starts_with(home.join("Applications")) {
+            return true;
+        }
+    }
+    !bundle_id.is_empty() && !bundle_id.starts_with("com.apple.")
+}
+
+/// 把关联数据路径归类成用户能看懂的用途。
+fn kind_from_path(path: &Path) -> &'static str {
+    let s = path.to_string_lossy();
+    if s.contains("/Caches/") {
+        "缓存"
+    } else if s.contains("/Containers/") || s.contains("/Group Containers/") {
+        "容器数据"
+    } else if s.contains("/Preferences") {
+        "偏好设置"
+    } else if s.contains("/Application Support/") {
+        "应用数据"
+    } else if s.contains("/Logs/") {
+        "日志"
+    } else {
+        "其他"
+    }
+}
 
 /// 应用候选目录：系统 + 用户。只取一级 .app，不递归。
 fn app_directories() -> Vec<PathBuf> {
@@ -73,6 +148,8 @@ fn categorize(bundle_id: &str, name: &str) -> String {
 #[tauri::command]
 pub fn list_installed_apps() -> Result<Vec<AppEntry>, String> {
     let mut apps = Vec::new();
+    // 进程表只刷新一次，避免每个应用都扫一遍系统进程。
+    let exes = running_app_exes();
     for dir in app_directories() {
         let entries = match fs::read_dir(&dir) {
             Ok(e) => e,
@@ -90,19 +167,76 @@ pub fn list_installed_apps() -> Result<Vec<AppEntry>, String> {
             if name.is_empty() {
                 continue;
             }
+            // 关联数据同样限制深度，保证 40+ 应用一次扫描仍然可用。
+            let data_size_mb: f64 = app_data_candidates(&name, &bundle_id)
+                .into_iter()
+                .filter(|p| p.exists())
+                .map(|p| crate::modules::dir_size_limited(&p, 3) as f64 / MB as f64)
+                .sum();
+            let category = categorize(&bundle_id, &path.file_name()
+                .map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
             apps.push(AppEntry {
                 id: if bundle_id.is_empty() { name.clone() } else { bundle_id.clone() },
                 name,
                 path: path.to_string_lossy().to_string(),
                 // 应用大小只用于展示，限制深度避免扫描 Xcode/VSCode 内几十万文件
                 size_mb: crate::modules::dir_size_limited(&path, 3) as f64 / MB as f64,
-                category: categorize(&bundle_id, &path.file_name()
-                    .map(|s| s.to_string_lossy().to_string()).unwrap_or_default()),
+                data_size_mb,
+                category,
+                running: app_is_running(&exes, &path),
+                uninstallable: is_uninstallable(&bundle_id, &path),
             });
         }
     }
     apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(apps)
+}
+
+/// 卸载前只读检查：列出真实存在的关联数据项，不修改任何文件。
+#[tauri::command]
+pub fn inspect_app(path: String) -> Result<AppInspect, String> {
+    let app = PathBuf::from(&path);
+    if !app.exists() || !app.is_dir() || app.extension().and_then(|e| e.to_str()) != Some("app") {
+        return Err("无效的应用路径".into());
+    }
+    let canonical = app.canonicalize().unwrap_or_else(|_| app.clone());
+    let (app_name, bundle_id) = read_plist(&canonical);
+
+    let data_items: Vec<AppDataItem> = app_data_candidates(&app_name, &bundle_id)
+        .into_iter()
+        .filter(|p| p.exists())
+        .map(|p| AppDataItem {
+            path: p.to_string_lossy().to_string(),
+            name: p
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default(),
+            size_mb: crate::modules::dir_size_limited(&p, 3) as f64 / MB as f64,
+            kind: kind_from_path(&p).to_string(),
+        })
+        .collect();
+    let data_size_mb = data_items.iter().map(|i| i.size_mb).sum();
+    let running = app_is_running(&running_app_exes(), &canonical);
+    let uninstallable = is_uninstallable(&bundle_id, &canonical);
+
+    let mut notes: Vec<String> = Vec::new();
+    if running {
+        notes.push("应用正在运行，请先退出再卸载".to_string());
+    }
+    if !uninstallable {
+        notes.push("系统内置应用，棱镜不允许卸载".to_string());
+    }
+    let _ = app_name;
+
+    Ok(AppInspect {
+        app_path: canonical.to_string_lossy().to_string(),
+        app_size_mb: crate::modules::dir_size_limited(&canonical, 3) as f64 / MB as f64,
+        data_items,
+        data_size_mb,
+        running,
+        uninstallable,
+        notes,
+    })
 }
 
 /// 打开应用（用系统 open，走 LaunchServices）
