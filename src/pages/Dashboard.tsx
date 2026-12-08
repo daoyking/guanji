@@ -1,7 +1,20 @@
 import { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { checkForUpdate } from '@/lib/versionCheck';
 
+/** 与后端 modules::monitor::MonitorTick 一一对应 */
+interface MonitorTick {
+  ts: number;
+  cpu_percent: number;
+  core_count: number;
+  per_core: number[];
+  memory: { total_mb: number; used_mb: number; free_mb: number; used_percent: number };
+  disk: { mount_point: string; total_gb: number; available_gb: number; used_percent: number };
+  network: { received_kbps: number; transmitted_kbps: number };
+}
+
+/** 旧的一次性系统信息命令，仅用于拿首帧，字段映射到 MonitorTick */
 interface SystemInfo {
   cpu?: { usage_percent: number; core_count: number };
   memory?: { used_percent: number; total_mb: number; used_mb: number };
@@ -24,34 +37,73 @@ interface UpdateInfo {
 }
 
 export default function Dashboard() {
-  const [info, setInfo] = useState<SystemInfo | null>(null);
+  const [tick, setTick] = useState<MonitorTick | null>(null);
   const [topProcesses, setTopProcesses] = useState<ProcessItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<string>('');
   const [pageLoaded, setPageLoaded] = useState(false);
+  const [live, setLive] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
 
+  const stamp = () => new Date().toLocaleTimeString('zh-CN', { hour12: false });
+
+  // 首帧：复用稳定注册的 get_system_info，不必等后台循环的第一个 2 秒 tick。
+  // 网络速率依赖 delta，首帧固定为 0，收到首个 monitor://tick 后即被真实值替换。
   const load = useCallback(async () => {
     try {
-      const data = await invoke<SystemInfo>('get_system_info');
-      setInfo(data);
+      const info = await invoke<SystemInfo>('get_system_info');
+      const d = info.disks?.[0];
+      setTick({
+        ts: Math.floor(Date.now() / 1000),
+        cpu_percent: info.cpu?.usage_percent ?? 0,
+        core_count: info.cpu?.core_count ?? 0,
+        per_core: [],
+        memory: {
+          total_mb: info.memory?.total_mb ?? 0,
+          used_mb: info.memory?.used_mb ?? 0,
+          free_mb: (info.memory?.total_mb ?? 0) - (info.memory?.used_mb ?? 0),
+          used_percent: info.memory?.used_percent ?? 0,
+        },
+        disk: {
+          mount_point: d?.name ?? '/',
+          total_gb: d?.total_gb ?? 0,
+          available_gb: d?.available_gb ?? 0,
+          used_percent: d?.used_percent ?? 0,
+        },
+        network: { received_kbps: 0, transmitted_kbps: 0 },
+      });
       setPageLoaded(true);
-      
+
       const procs = await invoke<ProcessItem[]>('get_processes', { limit: 5 });
       setTopProcesses(procs);
-      
-      setLastUpdated(new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }));
+
+      setLastUpdated(stamp());
     } catch (e) {
-      console.error('Failed to load system info:', e);
+      console.error('Failed to load monitor snapshot:', e);
     } finally {
       setLoading(false);
     }
   }, []);
 
+  // 之后完全由后端 2 秒推送驱动，不再轮询整页数据
   useEffect(() => {
     load();
-    const interval = setInterval(load, 8000);
-    return () => clearInterval(interval);
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    listen<MonitorTick>('monitor://tick', (event) => {
+      if (cancelled) return;
+      setTick(event.payload);
+      setLive(true);
+      setLastUpdated(stamp());
+    }).then((f) => {
+      if (cancelled) f();
+      else unlisten = f;
+    }).catch((e) => console.error('Failed to listen monitor://tick:', e));
+
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
   }, [load]);
 
   // Check for updates on mount (non-blocking)
@@ -59,7 +111,7 @@ export default function Dashboard() {
     checkForUpdate().then(setUpdateInfo).catch(console.error);
   }, []);
 
-  if (loading && !info) {
+  if (loading && !tick) {
     return (
       <div className="space-y-6 animate-pulse">
         <div className="h-8 w-32 bg-gray-200 dark:bg-gray-700 rounded-lg" />
@@ -72,9 +124,9 @@ export default function Dashboard() {
     );
   }
 
-  const cpu = info?.cpu;
-  const mem = info?.memory;
-  const disk = info?.disks?.[0];
+  const cpu = tick && { usage_percent: tick.cpu_percent, core_count: tick.core_count };
+  const mem = tick?.memory;
+  const disk = tick?.disk;
 
   const getStatusColor = (percent: number) => {
     if (percent < 70) return 'from-green-400 to-green-500';
@@ -111,7 +163,17 @@ export default function Dashboard() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">系统概览</h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">系统概览</h2>
+            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs ${
+              live
+                ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
+                : 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400'
+            }`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${live ? 'bg-green-500 animate-pulse' : 'bg-gray-400'}`} />
+              {live ? '实时监控' : '连接中'}
+            </span>
+          </div>
           <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">最后更新: {lastUpdated}</p>
         </div>
         <div className="flex items-center gap-3">
@@ -160,11 +222,21 @@ export default function Dashboard() {
                 {(cpu?.usage_percent ?? 0) < 70 ? '正常' : (cpu?.usage_percent ?? 0) < 90 ? '负载较高' : '高负载'}
               </span>
             </div>
-            <div className="overflow-hidden h-2 mb-4 text-xs flex rounded bg-gray-200 dark:bg-gray-700">
-              <div 
+            <div className="overflow-hidden h-2 mb-3 text-xs flex rounded bg-gray-200 dark:bg-gray-700">
+              <div
                 style={{ width: `${Math.min(cpu?.usage_percent || 0, 100)}%` }}
                 className={`shadow-none flex flex-col text-center whitespace-nowrap text-white justify-center bg-gradient-to-r ${getStatusColor(cpu?.usage_percent || 0)} transition-all duration-700 ease-out`}
               />
+            </div>
+            <div className="flex items-end gap-1 h-8" title="各核心实时利用率">
+              {(tick?.per_core ?? []).map((usage, i) => (
+                <div key={i} className="flex-1 flex flex-col justify-end h-full rounded-sm bg-blue-100 dark:bg-blue-900/40 overflow-hidden">
+                  <div
+                    className="w-full bg-blue-500 dark:bg-blue-400 transition-all duration-700 ease-out"
+                    style={{ height: `${Math.max(4, Math.min(usage, 100))}%` }}
+                  />
+                </div>
+              ))}
             </div>
           </div>
         </div>
@@ -215,7 +287,7 @@ export default function Dashboard() {
                 </p>
               </div>
             </div>
-            <span className="text-xs text-gray-400">{disk?.name.replace(/^.*(macintosh|Macintosh)/i, '')}</span>
+            <span className="text-xs text-gray-400">启动磁盘 {disk?.mount_point}</span>
           </div>
           <div className="relative pt-1">
             <div className="flex mb-2 items-center justify-between">
@@ -231,6 +303,31 @@ export default function Dashboard() {
             </div>
             <p className="text-xs text-gray-500 dark:text-gray-400">
               {((disk?.total_gb ?? 0) - (disk?.available_gb ?? 0)).toFixed(1)} GB / {(disk?.total_gb ?? 0).toFixed(1)} GB
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Realtime Network */}
+      <div className="bg-white dark:bg-gray-800 rounded-xl p-4 card-shadow flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-2">
+          <span className="text-xl">🌐</span>
+          <div>
+            <h3 className="text-sm font-medium text-gray-900 dark:text-white">实时网络流量</h3>
+            <p className="text-xs text-gray-500 dark:text-gray-400">每 2 秒采样 · 不含本机环回</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-6">
+          <div className="text-right">
+            <p className="text-xs text-gray-500 dark:text-gray-400">下载</p>
+            <p className="text-lg font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
+              {(tick?.network.received_kbps ?? 0).toFixed(1)} <span className="text-xs font-normal">KB/s</span>
+            </p>
+          </div>
+          <div className="text-right">
+            <p className="text-xs text-gray-500 dark:text-gray-400">上传</p>
+            <p className="text-lg font-semibold text-purple-600 dark:text-purple-400 tabular-nums">
+              {(tick?.network.transmitted_kbps ?? 0).toFixed(1)} <span className="text-xs font-normal">KB/s</span>
             </p>
           </div>
         </div>

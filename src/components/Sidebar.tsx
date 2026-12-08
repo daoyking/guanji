@@ -113,7 +113,7 @@ export default function Sidebar({ currentPage, onPageChange }: SidebarProps) {
       {/* 页脚 */}
       <div className="flex items-center gap-2 border-t border-gray-200/80 px-4 py-3 dark:border-gray-700/70">
         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" title="本地运行" />
-        <p className="text-[11px] text-gray-400 dark:text-gray-500">v0.23.0 · Alpha</p>
+        <p className="text-[11px] text-gray-400 dark:text-gray-500">v0.24.0 · Alpha</p>
       </div>
     </aside>
   );

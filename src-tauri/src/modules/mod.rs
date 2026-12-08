@@ -16,6 +16,8 @@ pub mod cleaner;
 pub mod startup;
 pub mod privacy;
 pub mod explain;
+pub mod monitor;
+pub mod tray;
 
 use std::fs;
 use std::path::Path;

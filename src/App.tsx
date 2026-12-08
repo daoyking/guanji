@@ -22,8 +22,31 @@ import { useEffect } from 'react';
 
 type Page = 'agent' | 'dashboard' | 'files' | 'duplicates' | 'deepclean' | 'startup' | 'privacy' | 'storage' | 'history' | 'processes' | 'apps' | 'models' | 'tasks' | 'services' | 'clipboard' | 'memories' | 'notifications' | 'settings';
 
+const PAGES: Page[] = [
+  'agent', 'dashboard', 'files', 'duplicates', 'deepclean', 'startup', 'privacy', 'storage',
+  'history', 'processes', 'apps', 'models', 'tasks', 'services', 'clipboard', 'memories',
+  'notifications', 'settings',
+];
+
+function pageFromHash(): Page {
+  const h = window.location.hash.replace(/^#/, '') as Page;
+  return PAGES.includes(h) ? h : 'agent';
+}
+
 export default function App() {
-  const [currentPage, setCurrentPage] = useState<Page>('agent');
+  const [currentPage, setCurrentPage] = useState<Page>(pageFromHash);
+
+  // 仪表盘快捷入口通过 location.hash 跳转，这里必须监听，否则按钮点了没反应
+  useEffect(() => {
+    const sync = () => setCurrentPage(pageFromHash());
+    window.addEventListener('hashchange', sync);
+    return () => window.removeEventListener('hashchange', sync);
+  }, []);
+
+  const changePage = (page: Page) => {
+    window.location.hash = page;
+    setCurrentPage(page);
+  };
   const [isDark, setIsDark] = useState<boolean>(() => {
     // Read from localStorage (persisted by Settings) or system preference
     return localStorage.getItem('guanji-theme') === 'dark' || 
@@ -67,7 +90,7 @@ export default function App() {
 
   return (
     <div className={`flex h-screen bg-gray-50 dark:bg-gray-900 overflow-hidden transition-colors duration-300 ${isDark ? 'dark' : ''}`}>
-      <Sidebar currentPage={currentPage} onPageChange={(page) => setCurrentPage(page as Page)} />
+      <Sidebar currentPage={currentPage} onPageChange={(page) => changePage(page as Page)} />
       <main className="flex-1 overflow-y-auto p-6">
         {renderPage()}
       </main>

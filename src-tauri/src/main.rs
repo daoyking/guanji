@@ -132,6 +132,11 @@ fn main() {
 
             modules::tasks::spawn_task_runner();
             modules::reminder::spawn_reminder_runner(app.handle().clone());
+            modules::monitor::spawn_monitor_runner(app.handle().clone());
+
+            // 系统托盘 + 关闭窗口隐藏到托盘（仅「退出」菜单才真正退出）
+            modules::tray::install_close_to_tray(app);
+            modules::tray::install_tray(app)?;
             Ok(())
         })
         .run(tauri::generate_context!())
