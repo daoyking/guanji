@@ -30,6 +30,7 @@ name = "npm 下载缓存"
 category = "developer"
 risk = "safe"
 description = "npm 的包下载缓存，删除后安装依赖时会重新下载"
+auto_clean = true
 paths = ["~/.npm/_cacache"]
 
 [[rules]]
@@ -38,6 +39,7 @@ name = "Yarn 缓存"
 category = "developer"
 risk = "safe"
 description = "Yarn 的包缓存，删除后安装依赖时会重新下载"
+auto_clean = true
 paths = ["~/Library/Caches/Yarn"]
 
 [[rules]]
@@ -46,6 +48,7 @@ name = "Cargo 注册表缓存"
 category = "developer"
 risk = "safe"
 description = "Cargo 下载的 crate 压缩包缓存，不影响本地构建产物"
+auto_clean = true
 paths = ["~/.cargo/registry/cache"]
 
 [[rules]]
@@ -62,6 +65,7 @@ name = "pip 下载缓存"
 category = "developer"
 risk = "safe"
 description = "pip 的包下载缓存，删除后安装依赖时会重新下载"
+auto_clean = true
 paths = ["~/Library/Caches/pip"]
 
 [[rules]]
@@ -78,6 +82,7 @@ name = "Go 编译缓存"
 category = "developer"
 risk = "safe"
 description = "Go 的编译结果缓存，下次构建自动重建"
+auto_clean = true
 paths = ["~/.cache/go-build"]
 
 [[rules]]

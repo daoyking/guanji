@@ -13,6 +13,7 @@ pub mod chat;
 pub mod provider;
 pub mod apps;
 pub mod cleaner;
+pub mod auto_clean;
 pub mod startup;
 pub mod privacy;
 pub mod explain;

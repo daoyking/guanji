@@ -6,6 +6,7 @@ name = "Chrome 缓存"
 category = "browser"
 risk = "safe"
 description = "Chrome 的网页资源缓存，不影响历史记录、Cookie 和已保存密码"
+auto_clean = true
 paths = ["~/Library/Caches/Google/Chrome"]
 
 [[rules]]
@@ -22,6 +23,7 @@ name = "Edge 缓存"
 category = "browser"
 risk = "safe"
 description = "Microsoft Edge 的网页资源缓存，不影响浏览数据"
+auto_clean = true
 paths = ["~/Library/Caches/Microsoft Edge"]
 
 [[rules]]
@@ -30,6 +32,7 @@ name = "Firefox 缓存"
 category = "browser"
 risk = "safe"
 description = "Firefox 的网页资源缓存，不影响书签与登录信息"
+auto_clean = true
 paths = ["~/Library/Caches/Firefox"]
 
 [[rules]]
@@ -38,6 +41,7 @@ name = "Safari 缓存"
 category = "browser"
 risk = "safe"
 description = "Safari 的网页资源缓存，不影响历史记录与密码"
+auto_clean = true
 paths = ["~/Library/Caches/com.apple.Safari"]
 
 [[rules]]
@@ -46,6 +50,7 @@ name = "Brave 缓存"
 category = "browser"
 risk = "safe"
 description = "Brave 浏览器的网页资源缓存"
+auto_clean = true
 paths = ["~/Library/Caches/BraveSoftware"]
 
 [[rules]]
@@ -54,6 +59,7 @@ name = "Arc 缓存"
 category = "browser"
 risk = "safe"
 description = "Arc 浏览器的网页资源缓存"
+auto_clean = true
 paths = ["~/Library/Caches/Arc"]
 
 [[rules]]
@@ -62,4 +68,5 @@ name = "Opera 缓存"
 category = "browser"
 risk = "safe"
 description = "Opera 浏览器的网页资源缓存"
+auto_clean = true
 paths = ["~/Library/Caches/com.operasoftware.Opera"]

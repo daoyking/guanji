@@ -13,6 +13,8 @@ pub struct RuleDef {
     pub category: &'static str,
     pub risk: &'static str,
     pub description: &'static str,
+    /// 是否允许进入自动清理候选（仍需通过运行时全部安全护栏）
+    pub auto_clean: bool,
     pub paths: &'static [&'static str],
 }
 
@@ -26,6 +28,8 @@ pub struct CleanItem {
     pub category: String,
     pub risk: String,
     pub description: String,
+    /// 标记为可参与自动清理（仅代表规则白名单，不代表本次真的自动清理）
+    pub auto_clean: bool,
     /// 用于展示的代表路径
     pub path: String,
     pub matched_paths: Vec<String>,
@@ -149,6 +153,7 @@ pub fn scan_clean_items() -> Result<Vec<CleanItem>, String> {
             category: rule.category.to_string(),
             risk: rule.risk.to_string(),
             description: rule.description.to_string(),
+            auto_clean: rule.auto_clean,
             path: representative,
             matched_paths: matched,
             size_bytes: total,
@@ -229,6 +234,7 @@ mod tests {
             category: "system".to_string(),
             risk: "safe".to_string(),
             description: String::new(),
+            auto_clean: false,
             path: String::new(),
             matched_paths: vec![],
             size_bytes: size,
@@ -317,6 +323,21 @@ mod tests {
         for rule in GENERATED_RULES {
             assert!(!rule.description.is_empty(), "规则 {} 缺少说明", rule.id);
             assert!(!rule.name.is_empty(), "规则 {} 缺少名称", rule.id);
+        }
+    }
+
+    #[test]
+    fn auto_clean_rules_are_opt_in_and_safe() {
+        let auto: Vec<&str> = GENERATED_RULES
+            .iter()
+            .filter(|r| r.auto_clean)
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(auto.len(), 19, "自动清理白名单条数异常: {:?}", auto);
+        for rule in GENERATED_RULES.iter().filter(|r| r.auto_clean) {
+            assert_eq!(rule.risk, "safe", "规则 {} 不应自动清理", rule.id);
+            // 父目录规则绝不能参与自动清理。
+            assert!(rule.paths.iter().all(|p| *p != "~/.cache"), "规则 {} 指向父目录", rule.id);
         }
     }
 

@@ -477,6 +477,7 @@ mod tests {
             category: "ai".into(),
             risk: "high".into(),
             description: "本地模型权重".into(),
+            auto_clean: false,
             path: "/Users/jindy/.ollama/models".into(),
             matched_paths: vec!["/Users/jindy/.ollama/models".into()],
             size_bytes: 24_000_000_000,

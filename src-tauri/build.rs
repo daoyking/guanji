@@ -17,6 +17,7 @@ struct Rule {
     category: String,
     risk: String,
     description: String,
+    auto_clean: bool,
     paths: Vec<String>,
 }
 
@@ -32,6 +33,32 @@ const FORBIDDEN: &[&str] = &[
     "~/Pictures",
     "~/Movies",
     "~/Music",
+];
+
+/// 允许参与自动清理的路径前缀。必须是明确的应用缓存子目录，
+/// 不接受父目录（例如 ~/.cache 整目录）。
+const AUTO_CLEAN_ALLOWED: &[&str] = &[
+    "~/Library/Caches/",
+    "~/.npm/_cacache",
+    "~/.cargo/registry/cache",
+    "~/.cache/go-build",
+];
+
+/// 即使规则被误标为 auto_clean，也必须拒绝的路径。
+/// 覆盖模型权重、开发工具构建产物、应用数据、用户文档与系统目录。
+const AUTO_CLEAN_DENIED: &[&str] = &[
+    "~/.cache/huggingface/",
+    "~/.ollama/models/",
+    "~/Models/",
+    "~/Library/Developer/",
+    "~/.gradle/",
+    "~/.m2/",
+    "~/.cargo/git/",
+    "~/Library/Application Support/",
+    "~/Library/Preferences/",
+    "~/Documents/",
+    "~/Downloads/",
+    "~/Desktop/",
 ];
 
 fn generate_rules() {
@@ -74,6 +101,11 @@ fn generate_rules() {
             let category = field("category");
             let risk = field("risk");
             let description = field("description");
+            // auto_clean 是 opt-in：未显式声明即不参与自动清理。
+            let auto_clean = item
+                .get("auto_clean")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let paths: Vec<String> = item
                 .get("paths")
                 .and_then(|v| v.as_array())
@@ -112,6 +144,20 @@ fn generate_rules() {
                     panic!("规则 {} 的路径不安全: {}", label, path);
                 }
             }
+            if auto_clean {
+                if risk != "safe" {
+                    panic!("规则 {} 标记了 auto_clean，但 risk 不是 safe: {}", label, risk);
+                }
+                for path in &paths {
+                    // 先拒绝，避免 ~/.cache/huggingface 这类路径被 ~/.cache 的宽泛规则放过。
+                    if AUTO_CLEAN_DENIED.iter().any(|prefix| path.starts_with(prefix)) {
+                        panic!("规则 {} 的路径被自动清理永久拉黑: {}", label, path);
+                    }
+                    if !AUTO_CLEAN_ALLOWED.iter().any(|prefix| path.starts_with(prefix)) {
+                        panic!("规则 {} 的路径不在自动清理白名单内: {}", label, path);
+                    }
+                }
+            }
             let mut unique_paths: Vec<String> = Vec::new();
             for path in paths {
                 if !unique_paths.contains(&path) {
@@ -125,6 +171,7 @@ fn generate_rules() {
                 category,
                 risk,
                 description,
+                auto_clean,
                 paths: unique_paths,
             });
         }
@@ -146,8 +193,8 @@ fn generate_rules() {
             .collect::<Vec<_>>()
             .join(", ");
         generated.push_str(&format!(
-            "    crate::modules::cleaner::RuleDef {{ id: {:?}, name: {:?}, category: {:?}, risk: {:?}, description: {:?}, paths: &[{}] }},\n",
-            rule.id, rule.name, rule.category, rule.risk, rule.description, paths
+            "    crate::modules::cleaner::RuleDef {{ id: {:?}, name: {:?}, category: {:?}, risk: {:?}, description: {:?}, auto_clean: {}, paths: &[{}] }},\n",
+            rule.id, rule.name, rule.category, rule.risk, rule.description, rule.auto_clean, paths
         ));
     }
     generated.push_str("];\n");
