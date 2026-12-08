@@ -102,8 +102,10 @@ export default function DeepClean() {
     setResult(null);
     try {
       const data = await invoke<CleanItem[]>('scan_clean_items');
-      setItems(data);
-      setSelected(smartIds(data));
+      // 按实测占用降序：最大的可清理项排在最前，智能建议也按同一顺序呈现
+      const sorted = [...data].sort((a, b) => b.size_bytes - a.size_bytes);
+      setItems(sorted);
+      setSelected(smartIds(sorted));
     } catch (e) {
       setError(String(e));
       setItems([]);
@@ -200,7 +202,7 @@ export default function DeepClean() {
         <div>
           <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">深度清理</h2>
           <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-            按可审计规则扫描缓存与构建产物，所有清理都移到废纸篓，可恢复
+            按可审计规则扫描缓存与构建产物，按实测占用从大到小排列；所有清理都移到废纸篓，可恢复
           </p>
         </div>
         <button
