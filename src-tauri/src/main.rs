@@ -47,6 +47,7 @@ fn main() {
             // Item-level AI explanation
             modules::explain::explain_item_ai,
             modules::explain::explain_item_context,
+            modules::explain::explain_delete_advice,
             // Application manager
             modules::apps::list_installed_apps,
             modules::apps::inspect_app,

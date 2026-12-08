@@ -18,8 +18,23 @@ interface TrashResult {
   failed: TrashFailure[];
 }
 
+interface DeleteAdvice {
+  path: string;
+  level: 'safe' | 'caution' | 'keep';
+  label: string;
+  reason: string;
+}
+
+const adviceStyle: Record<string, string> = {
+  safe: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  caution: 'bg-amber-50 text-amber-700 border-amber-200',
+  keep: 'bg-[#f3f0ea] text-[#7d6c57] border-[#e4d7c5]',
+};
+
 export default function Files() {
   const [largeFiles, setLargeFiles] = useState<any[]>([]);
+  const [adviceMap, setAdviceMap] = useState<Record<string, DeleteAdvice>>({});
+  const [onlyRecommended, setOnlyRecommended] = useState(false);
   const [tempStats, setTempStats] = useState<{freed_bytes: number; cleaned_count: number} | null>(null);
   const [loading, setLoading] = useState(false);
   const [config, setConfig] = useState<FileScanConfig>({ scan_dirs: [], ignore_dirs: [] });
@@ -49,6 +64,16 @@ export default function Files() {
         ? await invoke<any[]>('scan_all_large_files', { thresholdMb: threshold, limit: 200 })
         : await invoke<any[]>('list_large_files', { thresholdMb: threshold, limit: 200 });
       setLargeFiles(files);
+      // 批量取删除建议：纯路径规则，无模型调用，一次请求覆盖整页
+      try {
+        const advice = await invoke<Record<string, DeleteAdvice>>('explain_delete_advice', {
+          paths: files.map((f) => f.path),
+        });
+        setAdviceMap(advice);
+      } catch (e) {
+        console.error('Failed to load delete advice:', e);
+        setAdviceMap({});
+      }
       // 清掉已不存在文件的选中态
       const valid = new Set(files.map((f) => f.path));
       setSelected((prev) => new Set([...prev].filter((p) => valid.has(p))));
@@ -143,10 +168,22 @@ export default function Files() {
     });
   };
 
+  const visibleFiles = onlyRecommended
+    ? largeFiles.filter((f) => adviceMap[f.path]?.level === 'safe')
+    : largeFiles;
+  const recommendedCount = largeFiles.filter((f) => adviceMap[f.path]?.level === 'safe').length;
+
   const toggleAll = () => {
-    setSelected((prev) => prev.size === largeFiles.length
-      ? new Set()
-      : new Set(largeFiles.map((f) => f.path)));
+    const allSelected = visibleFiles.length > 0 && visibleFiles.every((f) => selected.has(f.path));
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (allSelected) {
+        visibleFiles.forEach((f) => next.delete(f.path));
+      } else {
+        visibleFiles.forEach((f) => next.add(f.path));
+      }
+      return next;
+    });
   };
 
   const selectedMb = largeFiles
@@ -305,7 +342,7 @@ export default function Files() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <StatBox title="临时文件" value={tempStats ? `${(tempStats.freed_bytes / 1_000_000).toFixed(1)} MB` : '--'} description={`${tempStats?.cleaned_count || 0} 个文件已清理`} />
         <StatBox title={`大文件 (>${thresholdMb}MB)`} value={largeFiles.length.toString()} description={scanMode === 'spotlight' ? '全盘扫描' : '仅扫描目录'} />
-        <StatBox title="忽略规则" value={config.ignore_dirs.length.toString()} description="已配置的忽略项" />
+        <StatBox title="建议删除" value={recommendedCount.toString()} description="基于路径规则，可一键筛选" highlight />
       </div>
 
       <div id="files-clean" className="bg-white dark:bg-gray-800 rounded-xl p-6 card-shadow">
@@ -314,7 +351,7 @@ export default function Files() {
         <button
           onClick={handleCleanTemp}
           disabled={loading}
-          className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 transition-colors"
+          className="rounded-lg bg-orange-600 px-6 py-2 text-xs font-semibold text-white hover:bg-orange-700 disabled:opacity-40"
         >
           {loading ? '清理中...' : '立即清理'}
         </button>
@@ -328,13 +365,23 @@ export default function Files() {
               <span className="ml-2 text-sm font-normal text-gray-400">已选 {selected.size} / {largeFiles.length}</span>
             )}
           </h3>
-          <div className="flex items-center gap-4">
-            {largeFiles.length > 0 && (
-              <button onClick={() => toggleAll()} className="text-sm text-blue-600 hover:text-blue-700">
-                {selected.size === largeFiles.length ? '取消全选' : '全选'}
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              onClick={() => setOnlyRecommended((v) => !v)}
+              className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                onlyRecommended
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                  : 'border-[#e4d7c5] bg-white text-[#6b5c4b] hover:bg-[#faf4ea]'
+              }`}
+            >
+              只看建议删除 ({recommendedCount})
+            </button>
+            {visibleFiles.length > 0 && (
+              <button onClick={() => toggleAll()} className="text-xs text-orange-700 hover:underline">
+                {visibleFiles.every((f) => selected.has(f.path)) ? '取消全选' : '全选'}
               </button>
             )}
-            <button onClick={() => loadLargeFiles()} className="text-sm text-blue-600 hover:text-blue-700">刷新</button>
+            <button onClick={() => loadLargeFiles()} className="text-xs text-orange-700 hover:underline">刷新</button>
           </div>
         </div>
 
@@ -345,7 +392,7 @@ export default function Files() {
               <button
                 key={m}
                 onClick={() => changeMode(m)}
-                className={`px-3 py-1.5 text-sm rounded ${scanMode === m ? 'bg-blue-600 text-white' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-600'}`}
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium ${scanMode === m ? 'bg-orange-600 text-white' : 'border border-[#e4d7c5] bg-white text-[#6b5c4b] hover:bg-[#faf4ea]'}`}
               >
                 {m === 'spotlight' ? '全盘扫描' : '指定目录'}
               </button>
@@ -373,43 +420,68 @@ export default function Files() {
           </div>
         )}
         {loading ? (
-          <p className="text-gray-500 text-sm text-center py-8">扫描中...</p>
+          <p className="text-sm text-center py-8 text-[#9a8a76]">扫描中...</p>
         ) : largeFiles.length === 0 ? (
-          <p className="text-gray-500 text-sm text-center py-8">
+          <p className="text-sm text-center py-8 text-[#9a8a76]">
             {scanError ? '暂无结果' : '未发现大文件'}
+          </p>
+        ) : visibleFiles.length === 0 ? (
+          <p className="text-sm text-center py-8 text-[#9a8a76]">
+            当前没有「建议删除」的大文件，关闭筛选可查看全部 {largeFiles.length} 项
           </p>
         ) : (
           <>
             <div className="space-y-2">
-              {largeFiles.map((file, idx) => (
-                <div key={idx} className={`flex items-start gap-3 p-3 rounded-lg ${selected.has(file.path) ? 'bg-blue-50 dark:bg-blue-900/20' : 'bg-gray-50 dark:bg-gray-700'}`}>
-                  <input
-                    type="checkbox"
-                    checked={selected.has(file.path)}
-                    onChange={() => toggleSelect(file.path)}
-                    className="mt-1 w-4 h-4 accent-blue-600 cursor-pointer shrink-0"
-                    title="选择此文件"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{file.name}</p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 truncate" title={file.path}>{file.path}</p>
-                    <ItemInsight kind="file" id={file.path} label={file.name} compact />
-                  </div>
-                  <span className="px-3 py-1 bg-yellow-100 dark:bg-yellow-900/30 text-yellow-700 dark:text-yellow-400 rounded-full text-sm font-medium shrink-0">
-                    {file.size_mb.toFixed(1)} MB
-                  </span>
-                </div>
-              ))}
+              {largeFiles
+                .filter((file) => !onlyRecommended || adviceMap[file.path]?.level === 'safe')
+                .map((file, idx) => {
+                  const advice = adviceMap[file.path];
+                  return (
+                    <div key={idx} className={`flex items-start gap-3 rounded-lg border px-3 py-2.5 ${selected.has(file.path) ? 'border-orange-200 bg-orange-50/60' : 'border-[#f0e9df] bg-white'}`}>
+                      <input
+                        type="checkbox"
+                        checked={selected.has(file.path)}
+                        onChange={() => toggleSelect(file.path)}
+                        className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-orange-600"
+                        title="选择此文件"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-xs font-medium text-[#3d3228]">{file.name}</span>
+                          {advice && (
+                            <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium ${adviceStyle[advice.level]}`}>
+                              {advice.label}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 truncate text-[11px] text-[#9a8a76]" title={file.path}>{file.path}</p>
+                        {advice && (
+                          <p className="mt-1 text-[11px] leading-relaxed text-[#6b5c4b]">
+                            <span className="mr-1 text-[#a08e7a]">判断依据：</span>{advice.reason}
+                          </p>
+                        )}
+                        <div className="mt-1">
+                          <ItemInsight kind="file" id={file.path} label={file.name} compact />
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <span className="block rounded-full bg-[#fff4df] px-3 py-1 text-xs font-semibold text-[#a56a17]">
+                          {file.size_mb.toFixed(1)} MB
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
             </div>
             {selected.size > 0 && (
-              <div className="mt-4 flex items-center justify-between pt-4 border-t border-gray-200 dark:border-gray-700">
-                <p className="text-sm text-gray-500 dark:text-gray-400">
-                  已选 {selected.size} 个文件，约 {selectedMb.toFixed(1)} MB
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#efe5d7] pt-4">
+                <p className="text-xs text-[#6b5c4b]">
+                  已选 <b className="text-[#3d3228]">{selected.size}</b> 个文件，约 <b className="text-orange-700">{selectedMb.toFixed(1)} MB</b>
                 </p>
                 <button
                   onClick={deleteSelected}
                   disabled={deleting}
-                  className="px-4 py-2 text-sm bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-50 transition-colors"
+                  className="rounded-lg bg-orange-600 px-5 py-2 text-xs font-semibold text-white hover:bg-orange-700 disabled:opacity-40"
                 >
                   {deleting ? '处理中...' : `移到废纸篓 (${selected.size})`}
                 </button>
@@ -422,12 +494,12 @@ export default function Files() {
   );
 }
 
-function StatBox({ title, value, description }: { title: string; value: string; description: string }) {
+function StatBox({ title, value, description, highlight = false }: { title: string; value: string; description: string; highlight?: boolean }) {
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-xl p-6 card-shadow">
-      <p className="text-sm text-gray-500 dark:text-gray-400">{title}</p>
-      <p className="text-3xl font-bold text-gray-900 dark:text-white mt-1">{value}</p>
-      <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">{description}</p>
+    <div className="rounded-xl border border-[#e8ddce] bg-white p-6 card-shadow">
+      <p className="text-sm text-[#8b7b68]">{title}</p>
+      <p className={`mt-1 text-3xl font-bold ${highlight ? 'text-emerald-700' : 'text-[#3d3228]'}`}>{value}</p>
+      <p className="mt-1 text-xs text-[#a08e7a]">{description}</p>
     </div>
   );
 }

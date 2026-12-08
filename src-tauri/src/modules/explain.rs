@@ -179,6 +179,108 @@ pub fn classify_path(path: &str) -> (&'static str, &'static str) {
     )
 }
 
+/// 大文件列表里直接展示的删除建议（不依赖模型，不需要点开 AI 解读）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DeleteAdvice {
+    pub path: String,
+    /// safe / caution / keep
+    pub level: String,
+    /// 建议删除 / 谨慎删除 / 建议保留
+    pub label: String,
+    /// 一句话理由，直接显示在列表里
+    pub reason: String,
+}
+
+/// 基于路径特征给出删除建议。纯函数，可单测；判断顺序即优先级。
+pub fn delete_advice_for_path(path: &str) -> DeleteAdvice {
+    let lower = path.to_ascii_lowercase();
+    let name = Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    let (level, label, reason) = if matches!(ext.as_str(), "gguf" | "safetensors" | "ggml")
+        || (ext == "bin" && (lower.contains("/models/") || lower.contains("ollama") || lower.contains("huggingface")))
+    {
+        (
+            "keep",
+            "建议保留",
+            "本地模型权重，重新下载通常要数 GB，确认已不再使用该模型再清理",
+        )
+    } else if lower.contains("/target/debug/") || lower.contains("/target/release/") {
+        (
+            "safe",
+            "建议删除",
+            "编译中间产物，下次构建会自动重新生成，源码不受影响",
+        )
+    } else if lower.contains("/caches/") || lower.contains("/cache/") || name == "cache" {
+        ("safe", "建议删除", "应用缓存，应用会按需重建，删除通常安全")
+    } else if lower.contains("deriveddata") || lower.contains("/developer/xcode/") {
+        ("safe", "建议删除", "Xcode 编译缓存，源码不受影响，下次构建会重新生成")
+    } else if matches!(ext.as_str(), "log" | "out") {
+        ("safe", "建议删除", "日志或命令输出，删除只丢失历史记录")
+    } else if matches!(ext.as_str(), "dmg" | "pkg" | "iso") {
+        ("safe", "建议删除", "安装包残留，已安装的应用不依赖它")
+    } else if lower.contains("node_modules") || name == "node" {
+        (
+            "caution",
+            "谨慎删除",
+            "Node 运行时或项目依赖，删除后依赖它的项目无法运行；可用包管理器重装",
+        )
+    } else if lower.contains("libsift") || lower.contains("sift") {
+        (
+            "caution",
+            "谨慎删除",
+            "检索相关的本地库，可能被应用或索引服务使用，建议先确认所属程序",
+        )
+    } else if lower.contains("docker") || lower.contains("containers") {
+        (
+            "caution",
+            "谨慎删除",
+            "容器或镜像数据，删除会丢失本地镜像层，确认没有在用的容器再清理",
+        )
+    } else if lower.contains("/application support/") {
+        (
+            "keep",
+            "建议保留",
+            "应用数据目录，存放配置与运行状态，删除可能导致应用异常或数据丢失",
+        )
+    } else if matches!(ext.as_str(), "mp4" | "mov" | "mkv" | "avi") {
+        ("keep", "建议保留", "个人视频文件，删除不可自动恢复，请确认不再需要")
+    } else {
+        (
+            "caution",
+            "谨慎删除",
+            "无法从路径判断用途，建议先移到废纸篓观察，确认无影响后再清空",
+        )
+    };
+
+    DeleteAdvice {
+        path: path.to_string(),
+        level: level.into(),
+        label: label.into(),
+        reason: reason.into(),
+    }
+}
+
+/// 批量取大文件删除建议：一次 invoke 覆盖整页，零模型调用、零文件读取。
+#[tauri::command]
+pub fn explain_delete_advice(paths: Vec<String>) -> std::collections::HashMap<String, DeleteAdvice> {
+    paths
+        .into_iter()
+        .map(|p| {
+            let advice = delete_advice_for_path(&p);
+            (p.clone(), advice)
+        })
+        .collect()
+}
+
 /// 从扫描结果抽事实：启动项。
 pub fn facts_for_startup(item: &startup::StartupItem) -> Vec<Fact> {
     vec![
@@ -634,5 +736,72 @@ mod tests {
         assert_eq!(source_label("daemon"), "系统级 LaunchDaemons");
         assert_eq!(risk_label("high"), "高风险");
         assert_eq!(risk_label("weird"), "未分级");
+    }
+
+    #[test]
+    fn delete_advice_marks_build_artifacts_as_safe() {
+        let a = delete_advice_for_path(
+            "/Users/jindy/Archive/WorkBuddy/sift/apps/desktop/src-tauri/target/debug/deps/libsift_desktop_lib.rlib",
+        );
+        assert_eq!(a.level, "safe");
+        assert_eq!(a.label, "建议删除");
+        assert!(a.reason.contains("编译中间产物"));
+    }
+
+    #[test]
+    fn delete_advice_marks_caches_as_safe() {
+        let a = delete_advice_for_path("/Users/jindy/Library/Caches/Homebrew/cache.db");
+        assert_eq!(a.level, "safe");
+        assert!(a.reason.contains("缓存"));
+    }
+
+    #[test]
+    fn delete_advice_marks_node_runtime_as_caution_even_under_app_support() {
+        // 截图中的豆包 sandbox node：Node 运行时优先级高于 Application Support
+        let a = delete_advice_for_path(
+            "/Users/jindy/Library/Application Support/Doubao/sandbox_runtime/bases/98670218/bin/node",
+        );
+        assert_eq!(a.level, "caution");
+        assert_eq!(a.label, "谨慎删除");
+        assert!(a.reason.contains("Node"));
+    }
+
+    #[test]
+    fn delete_advice_marks_app_data_as_keep() {
+        let a = delete_advice_for_path(
+            "/Users/jindy/Library/Application Support/cloud-code/cloude-code_cli/597da46/cloudcode_cli",
+        );
+        assert_eq!(a.level, "keep");
+        assert_eq!(a.label, "建议保留");
+        assert!(a.reason.contains("应用数据"));
+    }
+
+    #[test]
+    fn delete_advice_marks_model_weights_as_keep() {
+        let a = delete_advice_for_path("/Users/jindy/Models/Qwen.gguf");
+        assert_eq!(a.level, "keep");
+        assert!(a.reason.contains("模型权重"));
+    }
+
+    #[test]
+    fn delete_advice_unknown_is_caution_not_safe() {
+        let a = delete_advice_for_path("/Users/jindy/Downloads/mystery.dat");
+        assert_eq!(a.level, "caution");
+        assert!(a.reason.contains("无法从路径判断"));
+    }
+
+    #[test]
+    fn delete_advice_batch_preserves_paths_as_keys() {
+        let paths = vec![
+            "/Users/jindy/Library/Caches/x.db".to_string(),
+            "/Users/jindy/Models/m.gguf".to_string(),
+        ];
+        let map = explain_delete_advice(paths.clone());
+        assert_eq!(map.len(), 2);
+        for p in paths {
+            assert_eq!(map[&p].path, p);
+        }
+        assert_eq!(map["/Users/jindy/Library/Caches/x.db"].level, "safe");
+        assert_eq!(map["/Users/jindy/Models/m.gguf"].level, "keep");
     }
 }
