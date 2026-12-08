@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import ItemInsight from '../components/ItemInsight';
 
@@ -174,7 +174,15 @@ export default function DeepClean() {
     });
   };
 
-  const visible = items.filter((item) => category === 'all' || item.category === category);
+  /// 智能建议项单独置顶，组内仍按实测占用降序；其余项在后，同样按大小排。
+  const recommendedIds = useMemo(() => smartIds(items), [items]);
+  const visible = items
+    .filter((item) => category === 'all' || item.category === category)
+    .sort((a, b) => {
+      const ra = recommendedIds.has(a.id) ? 0 : 1;
+      const rb = recommendedIds.has(b.id) ? 0 : 1;
+      return ra - rb || b.size_bytes - a.size_bytes;
+    });
   const categories = Array.from(new Set(items.map((i) => i.category)));
   const totalBytes = items.reduce((sum, i) => sum + i.size_bytes, 0);
   const selectedBytes = items
@@ -202,7 +210,7 @@ export default function DeepClean() {
         <div>
           <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">深度清理</h2>
           <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-            按可审计规则扫描缓存与构建产物，按实测占用从大到小排列；所有清理都移到废纸篓，可恢复
+            按可审计规则扫描缓存与构建产物；智能建议项置顶、组内按实测占用从大到小排列；所有清理都移到废纸篓，可恢复
           </p>
         </div>
         <button
@@ -411,11 +419,20 @@ export default function DeepClean() {
       </div>
 
       <div className="space-y-3">
-        {visible.map((item) => {
+        {visible.map((item, vi) => {
           const risk = RISK_META[item.risk] || { label: item.risk, cls: 'bg-gray-100 text-gray-600' };
+          const showDivider =
+            vi > 0 && recommendedIds.has(item.id) && !recommendedIds.has(visible[vi - 1].id);
           return (
+            <Fragment key={item.id}>
+            {showDivider && (
+              <div className="flex items-center gap-3 pt-2 text-xs text-gray-400 dark:text-gray-500">
+                <span className="flex-1 h-px bg-gray-200 dark:bg-gray-700" />
+                以下项未纳入智能建议
+                <span className="flex-1 h-px bg-gray-200 dark:bg-gray-700" />
+              </div>
+            )}
             <div
-              key={item.id}
               className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4"
             >
               <div className="flex items-start gap-3">
@@ -467,6 +484,7 @@ export default function DeepClean() {
                 </div>
               </div>
             </div>
+            </Fragment>
           );
         })}
         {!loading && visible.length === 0 && (
