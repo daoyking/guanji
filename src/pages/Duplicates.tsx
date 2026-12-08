@@ -24,6 +24,9 @@ export default function Duplicates() {
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [result, setResult] = useState<{ moved: number; failed: TrashFailure[]; freedMb: number } | null>(null);
+  const [actionError, setActionError] = useState('');
 
   const scan = useCallback(async (nextMode: 'all' | 'dirs', nextThreshold: number, dirs?: string[]) => {
     setLoading(true);
@@ -95,29 +98,42 @@ export default function Duplicates() {
     });
   };
 
-  const selectedCount = selected.size;
-  const selectedMb = groups.flat().filter(f => selected.has(f.path)).reduce((s, f) => s + (f.size_mb || 0), 0);
+  const selectedFiles = groups.flat().filter(f => selected.has(f.path));
+  const selectedCount = selectedFiles.length;
+  const selectedMb = selectedFiles.reduce((s, f) => s + (f.size_mb || 0), 0);
+  const affectedGroups = groups.filter(g => g.some(f => selected.has(f.path)));
   const wastedMb = groups.reduce((s, g) => s + (g.length - 1) * (g[0]?.size_mb || 0), 0);
+  const formatSize = (mb: number) => mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb.toFixed(1)} MB`;
 
   const deleteSelected = async () => {
-    const paths = [...selected];
+    const files = [...selectedFiles];
+    const paths = files.map(f => f.path);
     if (!paths.length) return;
-    if (!confirm(`确定把选中的 ${paths.length} 个重复文件（约 ${selectedMb.toFixed(1)} MB）移到废纸篓吗？\n\n每组已自动保留一份，不会删光。文件可从废纸篓恢复。`)) return;
+    setConfirmOpen(false);
     setDeleting(true);
+    setActionError('');
     try {
-      const result = await invoke<TrashResult>('trash_files', { paths });
-      const lines = [`已移到废纸篓：${result.moved.length} 个（约 ${selectedMb.toFixed(1)} MB）`];
-      if (result.failed.length) {
-        lines.push(`失败 ${result.failed.length} 个：\n${result.failed.map(f => `· ${f.path.split('/').pop()}：${f.reason}`).join('\n')}`);
-      }
-      alert(lines.join('\n\n'));
+      const trashResult = await invoke<TrashResult>('trash_files', { paths });
+      const moved = new Set(trashResult.moved);
+      const freedMb = files.filter(f => moved.has(f.path)).reduce((s, f) => s + (f.size_mb || 0), 0);
+      setResult({ moved: trashResult.moved.length, failed: trashResult.failed, freedMb });
       await scan(mode, threshold, mode === 'dirs' ? scanDirs : undefined);
     } catch (e) {
-      alert(`删除失败: ${e}`);
+      setActionError(String(e));
     } finally {
       setDeleting(false);
     }
   };
+
+  // 弹窗支持 Esc 关闭
+  useEffect(() => {
+    if (!confirmOpen && !result && !actionError) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setConfirmOpen(false); setResult(null); setActionError(''); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [confirmOpen, result, actionError]);
 
   const shortPath = (path: string) => {
     const home = '/Users/jindy/';
@@ -213,11 +229,11 @@ export default function Duplicates() {
               已选 {selectedCount} 个冗余文件，约 {selectedMb.toFixed(1)} MB
             </span>
             <button
-              onClick={deleteSelected}
+              onClick={() => setConfirmOpen(true)}
               disabled={deleting}
               className="ml-auto px-4 py-1.5 bg-red-600 text-white rounded-lg text-sm hover:bg-red-700 disabled:opacity-50"
             >
-              {deleting ? '清理中...' : `移到废纸篓（保留每组一份）`}
+              {deleting ? '清理中...' : '移到废纸篓'}
             </button>
           </div>
         )}
@@ -284,6 +300,127 @@ export default function Duplicates() {
           </div>
         )}
       </div>
+
+      {/* 自定义确认面板：替代浏览器原生 confirm，保持暗色主题一致 */}
+      {confirmOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          onClick={() => setConfirmOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg max-h-[88vh] flex flex-col overflow-hidden rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-2xl"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="p-6 pb-4 overflow-y-auto flex-1 min-h-0">
+              <div className="flex items-start gap-3">
+                <div className="flex items-center justify-center w-10 h-10 shrink-0 rounded-full bg-red-100 dark:bg-red-900/30">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="w-5 h-5 text-red-600 dark:text-red-400">
+                    <path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white">移到废纸篓</h3>
+                  <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                    将清理 {selectedCount} 个冗余副本，涉及 {affectedGroups.length} 个重复组。
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3 mt-5">
+                <div className="rounded-xl bg-gray-50 dark:bg-gray-700/50 p-3">
+                  <p className="text-xs text-gray-500 dark:text-gray-400">冗余文件</p>
+                  <p className="mt-1 text-xl font-semibold text-gray-900 dark:text-white">{selectedCount} <span className="text-xs font-normal text-gray-500">个</span></p>
+                </div>
+                <div className="rounded-xl bg-red-50 dark:bg-red-900/20 p-3">
+                  <p className="text-xs text-red-600 dark:text-red-400">预计释放</p>
+                  <p className="mt-1 text-xl font-semibold text-red-700 dark:text-red-300">{formatSize(selectedMb)}</p>
+                </div>
+                <div className="rounded-xl bg-green-50 dark:bg-green-900/20 p-3">
+                  <p className="text-xs text-green-700 dark:text-green-400">保留原件</p>
+                  <p className="mt-1 text-xl font-semibold text-green-700 dark:text-green-300">{affectedGroups.length} <span className="text-xs font-normal text-green-600/70">份</span></p>
+                </div>
+              </div>
+
+              <div className="mt-5">
+                <div className="flex items-center justify-between mb-2">
+                  <p className="text-sm font-medium text-gray-800 dark:text-gray-200">将清理的文件</p>
+                  <span className="text-xs text-gray-400">按大小排列，最多展示 6 个</span>
+                </div>
+                <div className="rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden">
+                  {[...selectedFiles].sort((a, b) => b.size_mb - a.size_mb).slice(0, 6).map(f => (
+                    <div key={f.path} className="flex items-center gap-3 px-3 py-2 border-b last:border-b-0 border-gray-100 dark:border-gray-700/70">
+                      <span className="flex-1 min-w-0">
+                        <span className="block text-sm text-gray-800 dark:text-gray-200 truncate">{f.name}</span>
+                        <span className="block text-[11px] text-gray-400 truncate" title={f.path}>{shortPath(f.path)}</span>
+                      </span>
+                      <span className="shrink-0 text-xs text-gray-600 dark:text-gray-300">{formatSize(f.size_mb)}</span>
+                    </div>
+                  ))}
+                  {selectedFiles.length > 6 && (
+                    <div className="px-3 py-2 text-xs text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-700/30">
+                      还有 {selectedFiles.length - 6} 个文件未展示
+                    </div>
+                  )}
+                </div>
+              </div>
+
+            </div>
+
+            <div className="px-6 pb-3 shrink-0">
+              <div className="rounded-lg bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800/60 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+                每组已保留一份原件，不会被删光。文件移到废纸篓后可随时恢复。
+                {selectedCount >= 50 && <span className="block mt-1 text-amber-700 dark:text-amber-300">本次文件较多，建议先核对上方保留项与文件预览。</span>}
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-3 px-6 py-4 border-t border-gray-100 dark:border-gray-700 shrink-0">
+              <button onClick={() => setConfirmOpen(false)} className="px-4 py-2 rounded-lg text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700">取消</button>
+              <button onClick={deleteSelected} className="px-4 py-2 rounded-lg bg-red-600 text-white hover:bg-red-700">确认移到废纸篓</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 清理结果反馈：替代原生 alert */}
+      {result && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={() => setResult(null)}>
+          <div className="w-full max-w-md rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-2xl p-6" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center gap-3">
+              <div className="flex items-center justify-center w-9 h-9 rounded-full bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-5 h-5"><path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round" /></svg>
+              </div>
+              <div>
+                <h3 className="text-lg font-semibold text-gray-900 dark:text-white">清理完成</h3>
+                <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">已把 {result.moved} 个文件移到废纸篓，释放约 {formatSize(result.freedMb)}。</p>
+              </div>
+            </div>
+            {result.failed.length > 0 && (
+              <div className="mt-4 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/60 p-3 max-h-40 overflow-y-auto">
+                <p className="text-sm font-medium text-amber-700 dark:text-amber-300 mb-1">{result.failed.length} 个文件未能清理：</p>
+                {result.failed.slice(0, 10).map(f => (
+                  <p key={f.path} className="text-xs text-amber-700 dark:text-amber-300 truncate" title={`${f.path}：${f.reason}`}>· {f.path.split('/').pop()}：{f.reason}</p>
+                ))}
+                {result.failed.length > 10 && <p className="text-xs text-amber-600 mt-1">还有 {result.failed.length - 10} 个未展示</p>}
+              </div>
+            )}
+            <div className="mt-5 flex justify-end">
+              <button onClick={() => setResult(null)} className="px-4 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700">完成</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {actionError && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={() => setActionError('')}>
+          <div className="w-full max-w-md rounded-2xl border border-red-200 dark:border-red-800 bg-white dark:bg-gray-800 shadow-2xl p-6" onClick={e => e.stopPropagation()}>
+            <h3 className="text-lg font-semibold text-red-700 dark:text-red-400">清理失败</h3>
+            <p className="mt-2 text-sm text-gray-600 dark:text-gray-300 break-all">{actionError}</p>
+            <div className="mt-5 flex justify-end">
+              <button onClick={() => setActionError('')} className="px-4 py-2 rounded-lg bg-gray-600 text-white hover:bg-gray-700">关闭</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
