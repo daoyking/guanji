@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import ConfirmDialog from '../components/ConfirmDialog';
+import ResultDialog from '../components/ResultDialog';
 
 interface OperationItem {
   id: number;
@@ -45,6 +47,8 @@ export default function History() {
   const [items, setItems] = useState<OperationItem[]>([]);
   const [summary, setSummary] = useState<Summary>({ total_bytes: 0, total_count: 0 });
   const [loading, setLoading] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [result, setResult] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -64,14 +68,19 @@ export default function History() {
 
   useEffect(() => { load(); }, []);
 
-  const clearAll = async () => {
+  const clearAll = () => {
     if (!items.length) return;
-    if (!window.confirm(`确定清空全部 ${summary.total_count} 条操作记录吗？此操作只删除历史记录，不影响已清理的文件。`)) return;
+    setConfirmOpen(true);
+  };
+
+  const confirmClear = async () => {
+    setConfirmOpen(false);
     try {
       await invoke('clear_operations');
       await load();
+      setResult({ message: '操作记录已清空。', tone: 'success' });
     } catch (e) {
-      alert(`清空失败: ${String(e)}`);
+      setResult({ message: `清空失败: ${String(e)}`, tone: 'error' });
     }
   };
 
@@ -145,6 +154,26 @@ export default function History() {
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirmOpen}
+        title="清空操作记录"
+        description={`将清空全部 ${summary.total_count} 条操作记录。`}
+        stats={summary.total_bytes > 0 ? [{ label: '累计释放', value: formatSize(summary.total_bytes), tone: 'good' }] : undefined}
+        notice="只删除历史记录本身，不会影响已清理的文件，也不会撤销任何操作。"
+        confirmLabel="确认清空"
+        tone="danger"
+        onConfirm={() => void confirmClear()}
+        onCancel={() => setConfirmOpen(false)}
+      />
+
+      <ResultDialog
+        open={!!result}
+        title={result?.tone === 'error' ? '清空失败' : '清空完成'}
+        message={result?.message ?? ''}
+        tone={result?.tone ?? 'success'}
+        onClose={() => setResult(null)}
+      />
     </div>
   );
 }

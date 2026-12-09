@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import ItemInsight from '../components/ItemInsight';
+import ConfirmDialog from '../components/ConfirmDialog';
 
 interface CleanItem {
   id: string;
@@ -87,6 +88,7 @@ export default function DeepClean() {
   const [customLoading, setCustomLoading] = useState(false);
   const [customError, setCustomError] = useState('');
   const [customResult, setCustomResult] = useState('');
+  const [customConfirm, setCustomConfirm] = useState(false);
 
   /// 智能建议：只默认勾选明确标记为可自动清理的低风险缓存。
   const smartIds = (data: CleanItem[]) => {
@@ -151,7 +153,7 @@ export default function DeepClean() {
   const cleanCustom = async () => {
     const paths = Array.from(customSelected);
     if (!paths.length) return;
-    if (!confirm(`确定把选中的 ${paths.length} 个文件移到废纸篓吗？可随时恢复。`)) return;
+    setCustomConfirm(false);
     try {
       const res = await invoke<TrashResult>('trash_files', { paths });
       setCustomResult(
@@ -273,7 +275,7 @@ export default function DeepClean() {
               <>
                 <div className="mt-3 flex items-center gap-3">
                   <span className="text-xs text-[#6b5c4b]">命中 {customItems.length} 个，已选 {customSelected.size} 个（约 {formatSize(customItems.filter((i) => customSelected.has(i.path)).reduce((s, i) => s + i.size_bytes, 0))}）</span>
-                  <button onClick={() => void cleanCustom()} disabled={customSelected.size === 0} className="ml-auto rounded-lg bg-orange-600 px-3 py-1.5 text-xs text-white hover:bg-orange-700 disabled:opacity-50">移到废纸篓</button>
+                  <button onClick={() => setCustomConfirm(true)} disabled={customSelected.size === 0} className="ml-auto rounded-lg bg-orange-600 px-3 py-1.5 text-xs text-white hover:bg-orange-700 disabled:opacity-50">移到废纸篓</button>
                 </div>
                 <div className="mt-2 max-h-72 overflow-y-auto rounded-lg border border-[#f0e8dc]">
                   {customItems.map((item) => (
@@ -437,6 +439,23 @@ export default function DeepClean() {
           {cleaning ? '清理中...' : '清理'}
         </button>
       </div>
+
+      <ConfirmDialog
+        open={customConfirm}
+        title="移到废纸篓确认"
+        description={`将自定义扫描中选中的 ${customSelected.size} 个文件移到废纸篓。`}
+        stats={[{ label: '文件数', value: `${customSelected.size} 个`, tone: 'warn' }]}
+        notice="文件可从废纸篓恢复，不会永久删除。"
+        details={{
+          title: '本次移动的文件',
+          items: [...customSelected].slice(0, 6).map((path) => ({ label: path.split('/').pop() ?? path, sub: path })),
+          empty: '未选择文件',
+        }}
+        confirmLabel="移到废纸篓"
+        tone="danger"
+        onConfirm={() => void cleanCustom()}
+        onCancel={() => setCustomConfirm(false)}
+      />
     </div>
   );
 }

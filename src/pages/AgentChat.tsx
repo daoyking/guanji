@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import ConfirmDialog from '../components/ConfirmDialog';
+import ResultDialog from '../components/ResultDialog';
 
 type MsgRole = 'user' | 'assistant' | 'system';
 interface Trace {
@@ -83,7 +85,12 @@ export default function AgentChat() {
   const [probing, setProbing] = useState<string | null>(null);
   const [probeCache, setProbeCache] = useState<Record<string, ModelProbe>>({});
   const [modelMsg, setModelMsg] = useState('');
+  const [clearConfirm, setClearConfirm] = useState(false);
+  // Agent 工具授权队列：多个并行确认依次弹出，不阻塞 UI
+  const [authQueue, setAuthQueue] = useState<{ id: string; description: string }[]>([]);
+  const [result, setResult] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const authHandlingRef = useRef(false);
 
   // 启动时恢复对话历史
   useEffect(() => {
@@ -116,13 +123,16 @@ export default function AgentChat() {
   };
 
   // 清空对话历史
-  const clearHistory = async () => {
-    if (!window.confirm('确定清空所有对话历史吗？此操作不可恢复。')) return;
+  const clearHistory = () => setClearConfirm(true);
+
+  const confirmClearHistory = async () => {
+    setClearConfirm(false);
     try {
       await invoke('chat_clear');
       setMessages([welcomeMessage()]);
+      setResult({ message: '对话历史已清空。', tone: 'success' });
     } catch (e) {
-      alert(`清空失败：${String(e)}`);
+      setResult({ message: `清空失败：${String(e)}`, tone: 'error' });
     }
   };
 
@@ -224,16 +234,29 @@ export default function AgentChat() {
     return () => { unlisten.then((f) => f()); };
   }, []);
 
-  // 破坏性操作二次确认
+  // 破坏性操作二次确认：事件入队，应用内面板逐个处理
   useEffect(() => {
-    const unlisten = listen<{ id: string; description: string }>('agent://confirm', async (event) => {
-      // window.confirm 是同步阻塞的，多个并行确认会依次弹出，id 保证回传到正确的等待者
-      const approved = window.confirm(`棱镜请求执行以下操作：\n\n${event.payload.description}\n\n是否允许？`);
-      try { await invoke('agent_confirm', { id: event.payload.id, approved }); }
-      catch (e) { console.error('确认回传失败:', e); }
+    const unlisten = listen<{ id: string; description: string }>('agent://confirm', (event) => {
+      setAuthQueue((prev) => [...prev, event.payload]);
     });
     return () => { unlisten.then((f) => f()); };
   }, []);
+
+  const answerAuth = async (approved: boolean) => {
+    if (authHandlingRef.current) return;
+    const current = authQueue[0];
+    if (!current) return;
+    authHandlingRef.current = true;
+    setAuthQueue((prev) => prev.slice(1));
+    try {
+      await invoke('agent_confirm', { id: current.id, approved });
+    } catch (e) {
+      console.error('确认回传失败:', e);
+      setResult({ message: `授权回传失败：${String(e)}`, tone: 'error' });
+    } finally {
+      authHandlingRef.current = false;
+    }
+  };
 
   // 用户停止执行
   useEffect(() => {
@@ -478,6 +501,37 @@ export default function AgentChat() {
           棱镜会自主判断并调用工具完成任务 · 所有执行过程都可见 · 经验会自动积累
         </p>
       </div>
+
+      <ConfirmDialog
+        open={clearConfirm}
+        title="清空对话历史"
+        description="所有本地保存的对话消息与执行轨迹将被移除，界面回到初始欢迎状态。"
+        notice="此操作不可恢复；已积累的经验记忆不受影响，仍会保留。"
+        confirmLabel="确认清空"
+        tone="danger"
+        onConfirm={() => void confirmClearHistory()}
+        onCancel={() => setClearConfirm(false)}
+      />
+
+      <ConfirmDialog
+        open={authQueue.length > 0}
+        title="棱镜请求执行操作"
+        description={authQueue[0]?.description ?? ''}
+        notice={`这是工具调用前的二次确认（${authQueue.length > 1 ? `还有 ${authQueue.length - 1} 项排队` : '仅此一项'}）。拒绝不会影响当前任务的其余步骤。`}
+        confirmLabel="允许执行"
+        cancelLabel="拒绝"
+        tone="danger"
+        onConfirm={() => void answerAuth(true)}
+        onCancel={() => void answerAuth(false)}
+      />
+
+      <ResultDialog
+        open={!!result}
+        title={result?.tone === 'error' ? '操作失败' : '操作完成'}
+        message={result?.message ?? ''}
+        tone={result?.tone ?? 'success'}
+        onClose={() => setResult(null)}
+      />
     </div>
   );
 }

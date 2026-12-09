@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import ConfirmDialog from '../components/ConfirmDialog';
+import ResultDialog from '../components/ResultDialog';
 
 interface ProcessEntry {
   pid: number;
@@ -37,6 +39,9 @@ export default function Processes() {
   const [loading, setLoading] = useState(false);
   const [sortBy, setSortBy] = useState<'memory' | 'cpu'>('memory');
   const [error, setError] = useState('');
+  const [pending, setPending] = useState<ProcessEntry | null>(null);
+  const [blocked, setBlocked] = useState<ProcessEntry | null>(null);
+  const [result, setResult] = useState<{ title: string; message: string; tone: 'success' | 'error' } | null>(null);
 
   const loadProcesses = async () => {
     setLoading(true);
@@ -51,23 +56,25 @@ export default function Processes() {
     }
   };
 
-  const handleKill = async (p: ProcessEntry) => {
-    const style = RISK_STYLE[p.kill_risk] || RISK_STYLE.caution;
-    // 危险进程：拦截，给出明确说明
+  const handleKill = (p: ProcessEntry) => {
+    // 危险进程：拦截，给出明确说明（应用内面板）
     if (p.kill_risk === 'dangerous') {
-      alert(`已阻止终止「${p.name}」\n\n原因：${p.kill_reason}\n影响：${p.kill_impact}`);
+      setBlocked(p);
       return;
     }
-    const warn = p.kill_risk === 'caution'
-      ? `⚠️ 谨慎终止\n\n「${p.name}」：${p.kill_reason}\n终止影响：${p.kill_impact}\n\n确定仍要终止吗？`
-      : `确定要终止进程「${p.name}」(${p.pid}) 吗？\n\n${p.kill_reason}`;
-    if (!confirm(warn)) return;
+    setPending(p);
+  };
+
+  const confirmKill = async () => {
+    if (!pending) return;
+    const p = pending;
+    setPending(null);
     try {
       const msg = await invoke<string>('kill_process', { pid: p.pid });
-      alert(msg);
+      setResult({ title: '终止完成', message: msg || `已终止进程「${p.name}」`, tone: 'success' });
       await loadProcesses();
     } catch (e) {
-      alert(`终止失败: ${String(e)}`);
+      setResult({ title: '终止失败', message: String(e), tone: 'error' });
     }
   };
 
@@ -171,6 +178,42 @@ export default function Processes() {
         <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-amber-500"></span>谨慎终止：应用/浏览器，可能有未保存数据</span>
         <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-red-500"></span>不建议终止：系统关键进程，已禁止</span>
       </div>
+
+      <ConfirmDialog
+        open={!!pending}
+        title={`终止进程「${pending?.name ?? ''}」`}
+        description={pending ? `${pending.kill_reason}\n进程号 PID ${pending.pid}` : ''}
+        stats={pending ? [
+          { label: '内存占用', value: `${pending.memory_mb} MB` },
+          { label: 'CPU', value: `${pending.cpu_percent.toFixed(1)}%` },
+        ] : undefined}
+        notice={pending?.kill_risk === 'caution' ? `终止影响：${pending.kill_impact}。请先保存该应用中的工作。` : `终止影响：${pending?.kill_impact ?? ''}`}
+        confirmLabel="仍要终止"
+        tone="danger"
+        onConfirm={() => void confirmKill()}
+        onCancel={() => setPending(null)}
+      />
+
+      <ConfirmDialog
+        open={!!blocked}
+        title={`已阻止终止「${blocked?.name ?? ''}」`}
+        description={blocked ? `${blocked.kill_reason}\n\n影响：${blocked.kill_impact}` : ''}
+        notice="该项属于系统关键进程，棱镜内禁止终止；如需处理请使用系统自带的「活动监视器」。"
+        confirmLabel="知道了"
+        cancelLabel="关闭"
+        tone="primary"
+        extraActions={undefined}
+        onConfirm={() => setBlocked(null)}
+        onCancel={() => setBlocked(null)}
+      />
+
+      <ResultDialog
+        open={!!result}
+        title={result?.title ?? ''}
+        message={result?.message ?? ''}
+        tone={result?.tone ?? 'success'}
+        onClose={() => setResult(null)}
+      />
     </div>
   );
 }

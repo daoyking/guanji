@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import ConfirmDialog from '../components/ConfirmDialog';
+import ResultDialog from '../components/ResultDialog';
 
 interface ModelDetails {
   format?: string;
@@ -53,6 +55,8 @@ export default function Models() {
   const [providerForm, setProviderForm] = useState({ ...emptyProvider });
   const [editingId, setEditingId] = useState<string | null>(null);
   const [providerMsg, setProviderMsg] = useState('');
+  const [pendingDelete, setPendingDelete] = useState<{ kind: 'provider' | 'model'; name: string; sizeGb?: number; id?: string } | null>(null);
+  const [result, setResult] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [providerModels, setProviderModels] = useState<Record<string, string[]>>({});
   const [pullStatus, setPullStatus] = useState<{name: string; status: PullStatus; message: string}>({
@@ -116,16 +120,8 @@ export default function Models() {
     setProviderMsg(p.api_key ? 'Key 已安全保存，留空即保持不变；填入新值则覆盖' : '该服务未设置 Key');
   };
 
-  const removeProvider = async (p: Provider) => {
-    if (!confirm(`确定删除云模型服务「${p.name}」吗？\n\n注意：若当前对话模型来自该服务，需重新选择模型。`)) return;
-    try {
-      const msg = await invoke<string>('provider_delete', { id: p.id });
-      setProviderMsg(`✓ ${msg}`);
-      setProviderModels((prev) => { const n = { ...prev }; delete n[p.id]; return n; });
-      await loadProviders();
-    } catch (e) {
-      setProviderMsg(`✗ 删除失败：${String(e)}`);
-    }
+  const removeProvider = (p: Provider) => {
+    setPendingDelete({ kind: 'provider', name: p.name, id: p.id });
   };
 
   const testProvider = async (p: Provider) => {
@@ -161,14 +157,29 @@ export default function Models() {
     }
   };
 
-  const handleDelete = async (model: OllamaModel) => {
-    if (!confirm(`确定要删除模型 "${model.name}" 吗？（约 ${(model.size / 1024 / 1024 / 1024).toFixed(1)} GB）`)) return;
+  const handleDelete = (model: OllamaModel) => {
+    setPendingDelete({ kind: 'model', name: model.name, sizeGb: model.size / 1024 ** 3 });
+  };
+
+  const confirmDelete = async () => {
+    const target = pendingDelete;
+    if (!target) return;
+    setPendingDelete(null);
     try {
-      const result = await invoke<string>('delete_ollama_model', { name: model.name });
-      alert(result);
-      await loadModels();
+      const msg = target.kind === 'provider'
+        ? await invoke<string>('provider_delete', { id: target.id })
+        : await invoke<string>('delete_ollama_model', { name: target.name });
+      if (target.kind === 'provider') {
+        setProviderMsg(`✓ ${msg}`);
+        setProviderModels((prev) => { const n = { ...prev }; delete n[target.id!]; return n; });
+        await loadProviders();
+      } else {
+        setResult({ message: msg, tone: 'success' });
+        await loadModels();
+      }
     } catch (e) {
-      alert(String(e));
+      if (target.kind === 'provider') setProviderMsg(`✗ 删除失败：${String(e)}`);
+      else setResult({ message: String(e), tone: 'error' });
     }
   };
 
@@ -426,6 +437,30 @@ export default function Models() {
           <li>拉取需要网络连接，大型模型可能需要较长时间</li>
         </ul>
       </div>
+
+      <ConfirmDialog
+        open={!!pendingDelete}
+        title={pendingDelete?.kind === 'provider' ? `删除云模型服务「${pendingDelete.name}」` : `删除模型「${pendingDelete?.name ?? ''}」`}
+        description={pendingDelete?.kind === 'provider'
+          ? '删除后该服务配置不再保留，需重新添加才能使用。'
+          : '模型文件将被移除，重新使用需再次拉取（可能数 GB）。'}
+        stats={pendingDelete?.sizeGb ? [{ label: '模型大小', value: `${pendingDelete.sizeGb.toFixed(1)} GB`, tone: 'warn' as const }] : undefined}
+        notice={pendingDelete?.kind === 'provider'
+          ? '若当前对话模型来自该服务，删除后需重新选择模型。密钥等配置不会泄露。'
+          : '删除不可撤销，但不影响已生成的对话历史。'}
+        confirmLabel="确认删除"
+        tone="danger"
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => setPendingDelete(null)}
+      />
+
+      <ResultDialog
+        open={!!result}
+        title={result?.tone === 'error' ? '删除失败' : '删除完成'}
+        message={result?.message ?? ''}
+        tone={result?.tone ?? 'success'}
+        onClose={() => setResult(null)}
+      />
     </div>
   );
 }

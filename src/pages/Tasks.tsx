@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import ConfirmDialog from '../components/ConfirmDialog';
+import ResultDialog from '../components/ResultDialog';
 
 interface Task {
   id: string;
@@ -18,6 +20,8 @@ export default function Tasks() {
   const [newName, setNewName] = useState('');
   const [newCommand, setNewCommand] = useState('');
   const [newSchedule, setNewSchedule] = useState('daily');
+  const [pendingDelete, setPendingDelete] = useState<Task | null>(null);
+  const [result, setResult] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
 
   const loadTasks = async () => {
     setLoading(true);
@@ -41,17 +45,23 @@ export default function Tasks() {
       setShowAdd(false);
       await loadTasks();
     } catch (e) {
-      alert(String(e));
+      setResult({ message: String(e), tone: 'error' });
     }
   };
 
-  const deleteTask = async (id: string) => {
-    if (!confirm('确定删除此任务？')) return;
+  const deleteTask = (task: Task) => setPendingDelete(task);
+
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    const id = pendingDelete.id;
+    const name = pendingDelete.name;
+    setPendingDelete(null);
     try {
       await invoke<number>('delete_task', { id });
       await loadTasks();
+      setResult({ message: `任务「${name}」已删除。`, tone: 'success' });
     } catch (e) {
-      alert(String(e));
+      setResult({ message: String(e), tone: 'error' });
     }
   };
 
@@ -60,7 +70,7 @@ export default function Tasks() {
       const newState = await invoke<boolean>('toggle_task', { id });
       setTasks(tasks.map(t => t.id === id ? { ...t, enabled: newState } : t));
     } catch (e) {
-      alert(String(e));
+      setResult({ message: String(e), tone: 'error' });
     }
   };
 
@@ -123,12 +133,31 @@ export default function Tasks() {
                 <button onClick={() => toggleTask(task.id)} className={`w-12 h-6 rounded-full transition-colors ${task.enabled ? 'bg-blue-600' : 'bg-gray-300'}`}>
                   <span className={`block w-5 h-5 bg-white rounded-full transform transition-transform ${task.enabled ? 'translate-x-6' : 'translate-x-1'}`} />
                 </button>
-                <button onClick={() => deleteTask(task.id)} className="text-red-500 hover:text-red-700 text-sm">删除</button>
+                <button onClick={() => deleteTask(task)} className="text-red-500 hover:text-red-700 text-sm">删除</button>
               </div>
             </div>
           ))}
         </div>
       )}
+
+      <ConfirmDialog
+        open={!!pendingDelete}
+        title={`删除任务「${pendingDelete?.name ?? ''}」`}
+        description={pendingDelete ? `命令：${pendingDelete.command}\n计划：${pendingDelete.schedule}` : ''}
+        notice="删除任务不会撤销它已经执行过的操作记录，可在「历史」中查看。"
+        confirmLabel="确认删除"
+        tone="danger"
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => setPendingDelete(null)}
+      />
+
+      <ResultDialog
+        open={!!result}
+        title={result?.tone === 'error' ? '操作失败' : '操作完成'}
+        message={result?.message ?? ''}
+        tone={result?.tone ?? 'success'}
+        onClose={() => setResult(null)}
+      />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import ResultDialog from '../components/ResultDialog';
 
 interface MemoryItem {
   id: number;
@@ -36,6 +37,7 @@ export default function Settings({ isDark, onToggleTheme }: SettingsProps) {
   const [autoCleanThreshold, setAutoCleanThreshold] = useState('3');
   const [autoCleanMsg, setAutoCleanMsg] = useState('');
   const [autoCleanReport, setAutoCleanReport] = useState<AutoCleanReport | null>(null);
+  const [dialog, setDialog] = useState<{ title: string; message: string; tone: 'success' | 'error' | 'info' } | null>(null);
 
   useEffect(() => {
     loadMemories();
@@ -111,7 +113,7 @@ export default function Settings({ isDark, onToggleTheme }: SettingsProps) {
       setNewNote('');
       await loadMemories();
     } catch (e) {
-      alert(String(e));
+      setDialog({ title: '操作失败', message: String(e), tone: 'error' });
     }
   };
 
@@ -120,7 +122,7 @@ export default function Settings({ isDark, onToggleTheme }: SettingsProps) {
       await invoke<void>('delete_memory', { id });
       await loadMemories();
     } catch (e) {
-      alert(String(e));
+      setDialog({ title: '操作失败', message: String(e), tone: 'error' });
     }
   };
 
@@ -141,7 +143,7 @@ export default function Settings({ isDark, onToggleTheme }: SettingsProps) {
     try {
       await invoke('send_notification', { title: '棱镜测试', body: '这是一条测试通知' });
     } catch (e) {
-      alert(String(e));
+      setDialog({ title: '操作失败', message: String(e), tone: 'error' });
     }
   };
 
@@ -332,6 +334,14 @@ export default function Settings({ isDark, onToggleTheme }: SettingsProps) {
           </p>
         </div>
       </section>
+
+    <ResultDialog
+      open={dialog !== null}
+      title={dialog?.title ?? ''}
+      message={dialog?.message ?? ''}
+      tone={dialog?.tone}
+      onClose={() => setDialog(null)}
+    />
     </div>
   );
 }

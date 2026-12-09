@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import ItemInsight from '../components/ItemInsight';
+import ConfirmDialog from '../components/ConfirmDialog';
 
 interface PrivacyItem {
   id: string;
@@ -26,6 +27,8 @@ export default function Privacy() {
   const [cleaning, setCleaning] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [pendingNames, setPendingNames] = useState('');
 
   const scan = useCallback(async () => {
     setLoading(true);
@@ -56,10 +59,14 @@ export default function Privacy() {
     });
   };
 
-  const clean = async () => {
+  const clean = () => {
     if (selected.size === 0) return;
-    const names = items.filter((i) => selected.has(i.id)).map((i) => i.name).join('、');
-    if (!window.confirm(`清理确认\n\n将清理：${names}\n\n只清除痕迹记录，不会删除任何原文件；Finder 可能需要重启才会刷新「最近使用」。已固定的剪贴板条目保留。`)) return;
+    setPendingNames(items.filter((i) => selected.has(i.id)).map((i) => i.name).join('、'));
+    setConfirmOpen(true);
+  };
+
+  const confirmClean = async () => {
+    setConfirmOpen(false);
     setCleaning(true);
     setError('');
     setMessage('');
@@ -178,6 +185,17 @@ export default function Privacy() {
         <p>· 浏览器痕迹直接涉及账号登录状态与隐私边界，首期刻意不纳入，避免误伤。</p>
         <p>· 清理后 Finder「最近使用」可能需要重启 Finder 才会刷新；原始文件始终保留在原位置。</p>
       </div>
+
+      <ConfirmDialog
+        open={confirmOpen}
+        title="清理隐私痕迹"
+        description={`将清理：${pendingNames}`}
+        notice="只清除痕迹记录，不会删除任何原文件；Finder 可能需要重启才会刷新「最近使用」。已固定的剪贴板条目保留。"
+        confirmLabel="确认清理"
+        busy={cleaning}
+        onConfirm={() => void confirmClean()}
+        onCancel={() => setConfirmOpen(false)}
+      />
     </div>
   );
 }

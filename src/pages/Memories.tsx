@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import ResultDialog from '../components/ResultDialog';
 
 interface MemoryItem {
   id: number;
@@ -32,6 +33,7 @@ export default function Memories() {
   const [searchResults, setSearchResults] = useState<SimilarityResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [aiSummary, setAiSummary] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<{ title: string; message: string; tone: 'success' | 'error' | 'info' } | null>(null);
 
   const loadMemories = async () => {
     setLoading(true);
@@ -56,7 +58,7 @@ export default function Memories() {
       setNewContent('');
       await loadMemories();
     } catch (e) {
-      alert(String(e));
+      setDialog({ title: '操作失败', message: String(e), tone: 'error' });
     }
   };
 
@@ -65,7 +67,7 @@ export default function Memories() {
       await invoke('mem_delete', { id });
       await loadMemories();
     } catch (e) {
-      alert(String(e));
+      setDialog({ title: '操作失败', message: String(e), tone: 'error' });
     }
   };
 
@@ -78,7 +80,7 @@ export default function Memories() {
       const id = await invoke<number>('mem_add', { content: newContent, tag: result.tag, summary: result.summary });
       await loadMemories();
     } catch (e) {
-      alert(`分析失败: ${String(e)}`);
+      setDialog({ title: '分析失败', message: String(e), tone: 'error' });
     } finally {
       setAnalyzing(false);
     }
@@ -222,6 +224,14 @@ export default function Memories() {
           </div>
         )}
       </div>
+
+    <ResultDialog
+      open={dialog !== null}
+      title={dialog?.title ?? ''}
+      message={dialog?.message ?? ''}
+      tone={dialog?.tone}
+      onClose={() => setDialog(null)}
+    />
     </div>
   );
 }

@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import ItemInsight from '../components/ItemInsight';
+import ConfirmDialog from '../components/ConfirmDialog';
+import ResultDialog from '../components/ResultDialog';
 
 interface FileScanConfig {
   scan_dirs: string[];
@@ -46,6 +48,8 @@ export default function Files() {
   const [thresholdMb, setThresholdMb] = useState(100);
   const [scanMode, setScanMode] = useState<'spotlight' | 'dirs'>('spotlight');
   const [scanError, setScanError] = useState('');
+  const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [result, setResult] = useState<{ title: string; message: string; tone: 'success' | 'error' | 'info'; failures?: { label: string; reason: string }[] } | null>(null);
 
   const loadConfig = async () => {
     try {
@@ -93,7 +97,7 @@ export default function Files() {
       setConfig(prev => ({ ...prev, scan_dirs: dirs }));
       await loadLargeFiles('dirs');
     } catch (e) {
-      alert(`保存扫描目录失败: ${e}`);
+      setResult({ title: '保存失败', message: `扫描目录保存失败: ${String(e)}`, tone: 'error' });
     } finally {
       setSaving(false);
     }
@@ -106,7 +110,7 @@ export default function Files() {
       setConfig(prev => ({ ...prev, ignore_dirs: dirs }));
       await loadLargeFiles();
     } catch (e) {
-      alert(`保存忽略目录失败: ${e}`);
+      setResult({ title: '保存失败', message: `忽略目录保存失败: ${String(e)}`, tone: 'error' });
     } finally {
       setSaving(false);
     }
@@ -134,7 +138,7 @@ export default function Files() {
     const name = nameInput.trim().replace(/^[/\\]+|[/\\]+$/g, '');
     if (!name) return;
     if (name.includes('/') || name.includes('\\')) {
-      alert('这里只填文件夹名称（不含路径）。要忽略具体路径请用「选择文件夹」。');
+      setResult({ title: '格式提示', message: '这里只填文件夹名称（不含路径）。要忽略具体路径请用「选择文件夹」。', tone: 'info' });
       return;
     }
     if (config.ignore_dirs.includes(name)) {
@@ -153,10 +157,10 @@ export default function Files() {
     try {
       const result = await invoke<{freed_bytes: number; cleaned_count: number; message?: string}>('clean_temp_files');
       setTempStats(result);
-      alert(result?.message || `已清理 ${result.cleaned_count} 项`);
+      setResult({ title: '清理完成', message: result?.message || `已清理 ${result.cleaned_count} 项`, tone: 'success' });
       await loadLargeFiles();
     } catch (e) {
-      alert(`清理失败: ${e}`);
+      setResult({ title: '清理失败', message: String(e), tone: 'error' });
     }
   };
 
@@ -190,23 +194,27 @@ export default function Files() {
     .filter((f) => selected.has(f.path))
     .reduce((sum, f) => sum + (f.size_mb || 0), 0);
 
-  const deleteSelected = async () => {
-    const paths = [...selected];
-    if (!paths.length) return;
-    if (!confirm(`确定把选中的 ${paths.length} 个文件（约 ${selectedMb.toFixed(1)} MB）移到废纸篓吗？\n\n文件可从废纸篓恢复，不会永久删除。`)) return;
+  const deleteSelected = () => {
+    if (!selected.size) return;
+    setDeleteConfirm(true);
+  };
 
+  const confirmDelete = async () => {
+    const paths = [...selected];
+    setDeleteConfirm(false);
     setDeleting(true);
     try {
-      const result = await invoke<TrashResult>('trash_files', { paths });
-      const lines = [`已移到废纸篓：${result.moved.length} 个`];
-      if (result.failed.length) {
-        lines.push(`失败 ${result.failed.length} 个：\n${result.failed.map((f) => `· ${f.path.split('/').pop()}：${f.reason}`).join('\n')}`);
-      }
-      alert(lines.join('\n\n'));
+      const res = await invoke<TrashResult>('trash_files', { paths });
+      setResult({
+        title: res.failed.length ? '部分文件未能移动' : '已移到废纸篓',
+        message: `成功 ${res.moved.length} 个${res.failed.length ? `，失败 ${res.failed.length} 个` : ''}。`,
+        tone: res.failed.length ? 'error' : 'success',
+        failures: res.failed.map((f) => ({ label: f.path.split('/').pop() ?? f.path, reason: f.reason })),
+      });
       setSelected(new Set());
       await loadLargeFiles();
     } catch (e) {
-      alert(`删除失败: ${e}`);
+      setResult({ title: '删除失败', message: String(e), tone: 'error' });
     } finally {
       setDeleting(false);
     }
@@ -490,6 +498,35 @@ export default function Files() {
           </>
         )}
       </div>
+
+    <ConfirmDialog
+      open={deleteConfirm}
+      title="移到废纸篓确认"
+      description={`将选中的 ${selected.size} 个文件（约 ${selectedMb.toFixed(1)} MB）移到废纸篓。`}
+      stats={[
+        { label: '文件数', value: `${selected.size} 个` },
+        { label: '占用空间', value: `${selectedMb.toFixed(1)} MB`, tone: 'warn' },
+      ]}
+      notice="文件可从废纸篓恢复，不会永久删除。系统关键目录中的文件可能移动失败，会逐条列出。"
+      details={{
+        title: '本次移动的文件',
+        items: [...selected].slice(0, 6).map((path) => ({ label: path.split('/').pop() ?? path, sub: path })),
+        empty: '未选择文件',
+      }}
+      confirmLabel="移到废纸篓"
+      tone="danger"
+      busy={deleting}
+      onConfirm={confirmDelete}
+      onCancel={() => setDeleteConfirm(false)}
+    />
+    <ResultDialog
+      open={result !== null}
+      title={result?.title ?? ''}
+      message={result?.message ?? ''}
+      tone={result?.tone}
+      failures={result?.failures}
+      onClose={() => setResult(null)}
+    />
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import ResultDialog from '../components/ResultDialog';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { checkForUpdate } from '@/lib/versionCheck';
@@ -44,6 +45,7 @@ export default function Dashboard() {
   const [pageLoaded, setPageLoaded] = useState(false);
   const [live, setLive] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [result, setResult] = useState<{ title: string; message: string; tone: 'success' | 'error' } | null>(null);
 
   const stamp = () => new Date().toLocaleTimeString('zh-CN', { hour12: false });
 
@@ -136,21 +138,21 @@ export default function Dashboard() {
 
   const handleCleanTemp = async () => {
     try {
-      const result = await invoke<{ message?: string; freed_bytes?: number; cleaned_count?: number }>('clean_temp_files');
-      alert(result?.message || '清理完成');
+      const res = await invoke<{ message?: string; freed_bytes?: number; cleaned_count?: number }>('clean_temp_files');
+      setResult({ title: '清理完成', message: res?.message || '临时文件已清理', tone: 'success' });
       await load();
     } catch (e) {
-      alert(`清理失败: ${String(e)}`);
+      setResult({ title: '清理失败', message: String(e), tone: 'error' });
     }
   };
 
   const handleCleanMemory = async () => {
     try {
-      const result = await invoke<{ message?: string; skipped?: boolean }>('clean_memory');
-      alert(result?.message || '内存整理完成');
+      const res = await invoke<{ message?: string; skipped?: boolean }>('clean_memory');
+      setResult({ title: '内存整理完成', message: res?.message || '内存已整理', tone: 'success' });
       await load();
     } catch (e) {
-      alert(`整理失败: ${String(e)}`);
+      setResult({ title: '整理失败', message: String(e), tone: 'error' });
     }
   };
 
@@ -408,6 +410,14 @@ export default function Dashboard() {
           </button>
         </div>
       </div>
+
+      <ResultDialog
+        open={!!result}
+        title={result?.title ?? ''}
+        message={result?.message ?? ''}
+        tone={result?.tone ?? 'success'}
+        onClose={() => setResult(null)}
+      />
     </div>
   );
 }

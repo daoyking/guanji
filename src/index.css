@@ -139,3 +139,63 @@ html, body, #root {
 ::-webkit-scrollbar-thumb {
   background: #ddcfbd;
 }
+
+/* ===== 浅色模式全局 token：把 Tailwind 冷灰/浅蓝映射到暖米色系 =====
+   已改版页面直接写 hex 色值，未改版页面沿用 Tailwind 语义类。
+   这里统一两套色板，避免逐页重写 JSX；深色模式保留原冷灰不受影响。
+   选择器全部扁平化，避免旧版 WKWebView 不支持原生 CSS 嵌套。 */
+html:not(.dark) .text-gray-900,
+html:not(.dark) .text-gray-800 { color: #3d3228 !important; }
+html:not(.dark) .text-gray-700,
+html:not(.dark) .text-gray-600 { color: #6b5c4b !important; }
+html:not(.dark) .text-gray-500 { color: #9a8a76 !important; }
+html:not(.dark) .text-gray-400 { color: #a08e7a !important; }
+
+html:not(.dark) .bg-white { background-color: #fffdf9 !important; }
+html:not(.dark) .bg-gray-50 { background-color: #faf7f2 !important; }
+html:not(.dark) .bg-gray-100 { background-color: #f3f0ea !important; }
+html:not(.dark) .bg-gray-200 { background-color: #e8ddce !important; }
+
+html:not(.dark) .border-gray-200 { border-color: #e8ddce !important; }
+html:not(.dark) .border-gray-300 { border-color: #e4d7c5 !important; }
+html:not(.dark) .divide-gray-200 > :not([hidden]) ~ :not([hidden]) { border-color: #e8ddce !important; }
+
+/* 浅蓝点缀改暖橙（green/red/amber 状态色不动） */
+html:not(.dark) .bg-blue-50,
+html:not(.dark) .bg-indigo-50,
+html:not(.dark) .from-blue-50,
+html:not(.dark) .from-indigo-50 { background-color: #fff7ed !important; }
+html:not(.dark) .bg-blue-100,
+html:not(.dark) .bg-blue-200,
+html:not(.dark) .bg-indigo-100 { background-color: #ffedd5 !important; }
+html:not(.dark) .text-blue-400,
+html:not(.dark) .text-indigo-400 { color: #ea580c !important; }
+html:not(.dark) .text-blue-700,
+html:not(.dark) .text-blue-800,
+html:not(.dark) .text-indigo-700 { color: #c2410c !important; }
+html:not(.dark) .border-blue-100,
+html:not(.dark) .border-blue-200,
+html:not(.dark) .border-indigo-100 { border-color: #fde3c4 !important; }
+html:not(.dark) .border-blue-300,
+html:not(.dark) .border-blue-400,
+html:not(.dark) .border-indigo-300 { border-color: #fdba74 !important; }
+html:not(.dark) .border-blue-500,
+html:not(.dark) .border-blue-600,
+html:not(.dark) .border-blue-700,
+html:not(.dark) .border-blue-800,
+html:not(.dark) .border-indigo-600,
+html:not(.dark) .border-indigo-700 { border-color: #d97706 !important; }
+
+html:not(.dark) .hover\:bg-gray-100:hover,
+html:not(.dark) .hover\:bg-gray-50:hover { background-color: #faf4ea !important; }
+
+/* 输入框/下拉框在暖底上保持暖白，避免灰块突兀 */
+html:not(.dark) input,
+html:not(.dark) select,
+html:not(.dark) textarea {
+  color: #3d3228;
+}
+html:not(.dark) input::placeholder,
+html:not(.dark) textarea::placeholder {
+  color: #a08e7a;
+}

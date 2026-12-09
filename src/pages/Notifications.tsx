@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import ResultDialog from '../components/ResultDialog';
 
 interface NotificationItem {
   id: string;
@@ -46,6 +47,7 @@ export default function Notifications() {
   const [newTitle, setNewTitle] = useState('');
   const [newBody, setNewBody] = useState('');
   const [pushing, setPushing] = useState(false);
+  const [dialog, setDialog] = useState<{ title: string; message: string; tone: 'success' | 'error' | 'info' } | null>(null);
 
   const loadNotifications = async () => {
     setLoading(true);
@@ -87,7 +89,7 @@ export default function Notifications() {
       setNewBody('');
       await loadNotifications();
     } catch (e) {
-      alert(`推送失败: ${String(e)}`);
+      setDialog({ title: '推送失败', message: String(e), tone: 'error' });
     } finally {
       setPushing(false);
     }
@@ -253,6 +255,14 @@ export default function Notifications() {
           </div>
         )}
       </div>
+
+    <ResultDialog
+      open={dialog !== null}
+      title={dialog?.title ?? ''}
+      message={dialog?.message ?? ''}
+      tone={dialog?.tone}
+      onClose={() => setDialog(null)}
+    />
     </div>
   );
 }

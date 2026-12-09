@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import ItemInsight from '../components/ItemInsight';
+import ConfirmDialog from '../components/ConfirmDialog';
 
 interface StartupItem {
   label: string;
@@ -73,6 +74,7 @@ export default function Startup() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<'all' | 'enabled' | 'disabled'>('all');
+  const [pending, setPending] = useState<{ item: StartupItem; action: 'disable' | 'enable' } | null>(null);
 
   const scan = useCallback(async () => {
     setLoading(true);
@@ -91,12 +93,14 @@ export default function Startup() {
     void scan();
   }, [scan]);
 
-  const act = async (item: StartupItem, action: 'disable' | 'enable') => {
-    const verb = action === 'disable' ? '禁用' : '恢复';
-    const reason = action === 'disable'
-      ? `将停止「${item.label}」开机自启，并把配置文件移到废纸篓（可恢复）。部分应用可能会在下次打开时重新注册启动项。`
-      : `将把「${item.label}」的配置从废纸篓移回并重新加载。请确认原位置没有同名文件。`;
-    if (!window.confirm(`${verb}确认\n\n${reason}`)) return;
+  const act = (item: StartupItem, action: 'disable' | 'enable') => {
+    setPending({ item, action });
+  };
+
+  const confirmAct = async () => {
+    if (!pending) return;
+    const { item, action } = pending;
+    setPending(null);
     setBusyLabel(item.label);
     setError('');
     setMessage('');
@@ -256,6 +260,21 @@ export default function Startup() {
         <p>· 禁用不删除磁盘数据，只是移走 plist 并卸载任务；可从废纸篓恢复。</p>
         <p>· macOS「系统设置 → 通用 → 登录项与扩展」由系统管理，本工具不越权修改。</p>
       </div>
+
+      <ConfirmDialog
+        open={!!pending}
+        title={`${pending?.action === 'disable' ? '禁用' : '恢复'}启动项「${pending?.item.label ?? ''}」`}
+        description={pending?.action === 'disable'
+          ? `将停止「${pending.item.label}」开机自启，并把配置文件移到废纸篓。`
+          : `将把「${pending?.item.label ?? ''}」的配置从废纸篓移回并重新加载。`}
+        notice={pending?.action === 'disable'
+          ? '部分应用可能会在下次打开时重新注册启动项；配置在废纸篓中可随时恢复。'
+          : '请确认原位置没有同名文件。恢复后可在「系统设置 → 登录项」中核对。'}
+        confirmLabel={pending?.action === 'disable' ? '确认禁用' : '确认恢复'}
+        busy={!!busyLabel}
+        onConfirm={() => void confirmAct()}
+        onCancel={() => setPending(null)}
+      />
     </div>
   );
 }
