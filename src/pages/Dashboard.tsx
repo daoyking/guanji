@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import ResultDialog from '../components/ResultDialog';
+import MonitorPopover from '../components/MonitorPopover';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { checkForUpdate } from '@/lib/versionCheck';
@@ -93,6 +94,7 @@ export default function Dashboard() {
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [result, setResult] = useState<{ title: string; message: string; tone: 'success' | 'error' } | null>(null);
   const [pageLoaded, setPageLoaded] = useState(false);
+  const [popoverOpen, setPopoverOpen] = useState(false);
 
   const stamp = () => new Date().toLocaleTimeString('zh-CN', { hour12: false });
 
@@ -267,12 +269,19 @@ export default function Dashboard() {
         <section className="rounded-xl border border-[#e8ddce] bg-white p-4">
           <div className="mb-3 flex items-center justify-between">
             <h3 className="text-sm font-semibold text-[#3d3228]">设备状态</h3>
-            <button onClick={() => navigateTo('#activity')} className="text-[11px] text-orange-600 hover:text-orange-700" title="打开活动监视器">↗</button>
+            <div className="flex items-center gap-2">
+              <button onClick={() => setPopoverOpen(true)} className="text-[13px] text-orange-600 hover:text-orange-700" title="打开实时监控浮层">⤢</button>
+              <button onClick={() => navigateTo('#activity')} className="text-[11px] text-orange-600 hover:text-orange-700" title="打开活动监视器">↗</button>
+            </div>
           </div>
           <div className="flex divide-x divide-[#f0e8dc]">
             {stat('CPU', `${cpuPct.toFixed(0)}%`, cpuPct, '🧠')}
             {stat('内存', `${memPct.toFixed(0)}%`, memPct, '💾')}
-            {stat('磁盘', `${diskPct.toFixed(0)}%`, diskPct, '💿')}
+            <div className="min-w-0 flex-1 px-3">
+              <div className="flex items-center gap-1.5 text-[11px] text-[#9a8a76]"><span className="text-[13px]">🎮</span><span>GPU</span></div>
+              <div className="mt-1 text-xl font-semibold tabular-nums text-[#3d3228]">—</div>
+              <div className="mt-1.5 text-[10px] text-[#b0a08b]">系统未开放</div>
+            </div>
             <div className="min-w-0 flex-1 px-3 last:pr-0">
               <div className="flex items-center gap-1.5 text-[11px] text-[#9a8a76]"><span className="text-[13px]">🌡️</span><span>CPU 温度</span></div>
               <div className="mt-1 text-xl font-semibold tabular-nums text-[#3d3228]">—</div>
@@ -280,13 +289,13 @@ export default function Dashboard() {
             </div>
           </div>
           <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2 border-t border-[#f0e8dc] pt-3 text-[11px]">
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1 text-[#9a8a76]">📶 Wi-Fi</span>
-              <span className="tabular-nums text-[#6b5c4b]">↑ {rx.toFixed(1)} KB/s　↓ {tx.toFixed(1)} KB/s</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex shrink-0 items-center gap-1 text-[#9a8a76]">📶 Wi-Fi</span>
+              <span className="tabular-nums text-[#6b5c4b]">上传 {rx.toFixed(1)} KB/s　下载 {tx.toFixed(1)} KB/s</span>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1 text-[#9a8a76]">💽 磁盘</span>
-              <span className="text-[#b0a08b]">读写速率 —</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex shrink-0 items-center gap-1 text-[#9a8a76]">💽 磁盘</span>
+              <span className="text-[#b0a08b]">读取 —　写入 —</span>
             </div>
           </div>
         </section>
@@ -398,6 +407,15 @@ export default function Dashboard() {
         tone={result?.tone ?? 'success'}
         onClose={() => setResult(null)}
       />
+
+      {popoverOpen && (
+        <MonitorPopover
+          tick={tick}
+          device={device}
+          onClose={() => setPopoverOpen(false)}
+          onNavigate={navigateTo}
+        />
+      )}
     </div>
   );
 }
