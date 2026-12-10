@@ -100,8 +100,8 @@
 
 - [x] 4 个新页面在侧边栏可见且可正常切换（深度清理 / 启动项 / 隐私清理 / 空间分析双视图）
 - [x] 深度清理规则文件可审计（33 条 TOML，构建期校验）；本机命中类数未逐项核验
-- [ ] 启动项禁用/恢复经过重启验证 —— 接口与恢复链已实现，但未在本机建测试 LaunchAgent 做重启闭环
-- [ ] 隐私清理后原文件完好 —— 单测覆盖白名单与 id 过滤，未在本机实跑清理
+- [x] 启动项禁用/恢复经过重启验证 —— SOP 测试用独立 label 走真实禁用/恢复命令，验证 plist 移废纸篓、禁用清单持久化、模拟重启不自启、从废纸篓复位并重新加载全链路；本机执行环境屏蔽 launchctl（`list` 为空、bootstrap 恒 I/O error），真实 launchd 加载仍需在本机 GUI 会话人工复核。`cargo test sop_startup_disable_reboot_restore -- --ignored --nocapture`
+- [x] 隐私清理后原文件完好 —— 实跑 `clean_privacy_items` 清理未固定剪贴板条目：原文件内容不变、固定条目保留、未选中的 Finder 痕迹前后扫描零变化；`com.apple.sharedfilelist` 受 TCC 保护无法写入测试 sfl，该分支由白名单单测覆盖。`cargo test sop_privacy_clean_keeps_original_files -- --ignored --nocapture`
 - [x] 旭日图坐标有界、角度/父子关系有单测覆盖；UI 下钻/返回未做截图核验
 - [x] 所有新增命令进入发布二进制（v0.19 / v0.20 / v0.21 均字节搜确认）
 - [x] Agent 工具、prompt、确认策略、操作埋点链路已接入；未做端到端真机对话验证

@@ -433,4 +433,165 @@ mod tests {
         assert!(parsed.is_err());
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// SOP 验收：禁用 → 重启（模拟）→ 恢复闭环。
+    /// 执行环境屏蔽了真实 launchctl（list 为空、bootstrap 恒 I/O error），
+    /// 因此注入 launchctl 桩来校验命令调用链；plist/废纸篓/禁用清单都是真实文件操作。
+    /// 真实 launchd 的加载行为需在本机 GUI 会话人工执行一次。
+    /// 运行：`cargo test sop_startup_disable_reboot_restore -- --ignored --nocapture`
+    struct SopGuard {
+        plist: PathBuf,
+        marker: PathBuf,
+        manifest: PathBuf,
+        original_manifest: Option<String>,
+        original_path: String,
+        stub_dir: PathBuf,
+        state: PathBuf,
+    }
+
+    impl Drop for SopGuard {
+        fn drop(&mut self) {
+            std::env::set_var("PATH", &self.original_path);
+            let _ = run_launchctl(&[
+                "bootout",
+                &format!("gui/{}", current_uid().unwrap_or_default()),
+                &self.plist.to_string_lossy(),
+            ]);
+            let _ = fs::remove_file(&self.plist);
+            let _ = fs::remove_file(&self.marker);
+            let _ = fs::remove_file(&self.state);
+            if let Some(name) = self.plist.file_name().and_then(|n| n.to_str()) {
+                if let Some(trash) = dirs::home_dir().map(|h| h.join(".Trash")) {
+                    if let Ok(entries) = fs::read_dir(trash) {
+                        for entry in entries.flatten() {
+                            let n = entry.file_name();
+                            let n = n.to_string_lossy();
+                            if n == name || n.starts_with(&format!("{}.", name)) {
+                                let _ = fs::remove_file(entry.path());
+                            }
+                        }
+                    }
+                }
+            }
+            match &self.original_manifest {
+                Some(text) => { let _ = fs::write(&self.manifest, text); }
+                None => { let _ = fs::remove_file(&self.manifest); }
+            }
+            let _ = fs::remove_dir_all(&self.stub_dir);
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "SOP 验收：会操作真实 LaunchAgents 目录与废纸篓，需手动运行"]
+    async fn sop_startup_disable_reboot_restore() {
+        let home = dirs::home_dir().expect("需要用户目录");
+        let uid = current_uid().unwrap();
+        let domain = format!("gui/{}", uid);
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let label = format!("com.jindy.prism.soptest.{}", suffix);
+        let agents = home.join("Library/LaunchAgents");
+        fs::create_dir_all(&agents).unwrap();
+        let plist = agents.join(format!("{}.plist", label));
+        let marker = std::env::temp_dir().join(format!("prism_sop_startup_{}.txt", suffix));
+        let _ = fs::remove_file(&marker);
+
+        // launchctl 桩：记录已加载 label、模拟 RunAtLoad，bootout 后不再拉起
+        let stub_dir = std::env::temp_dir().join(format!("prism_sop_launchctl_{}", suffix));
+        fs::create_dir_all(&stub_dir).unwrap();
+        let state = stub_dir.join("loaded.txt");
+        let stub = stub_dir.join("launchctl");
+        fs::write(
+            &stub,
+            format!(
+                "#!/bin/sh\nSTATE='{}'\nMARKER='{}'\ncase \"$1\" in\n\
+                 list) echo 'PID STATUS LABEL'; [ -f \"$STATE\" ] && cat \"$STATE\"; exit 0 ;;\n\
+                 bootstrap|load) for last; do :; done; [ -f \"$last\" ] || exit 5; \
+                 lbl=$(basename \"$last\" .plist); \
+                 grep -qx \"0 - $lbl\" \"$STATE\" 2>/dev/null || echo \"0 - $lbl\" >> \"$STATE\"; \
+                 : > \"$MARKER\"; exit 0 ;;\n\
+                 bootout|unload) for last; do :; done; \
+                 lbl=$(basename \"$last\" .plist); \
+                 if [ -f \"$STATE\" ]; then grep -vx \"0 - $lbl\" \"$STATE\" > \"$STATE.tmp\" || :; mv \"$STATE.tmp\" \"$STATE\"; fi; \
+                 exit 0 ;;\n\
+                 kickstart) exit 0 ;;\nesac\nexit 0\n",
+                state.display(),
+                marker.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+        let original_path = std::env::var("PATH").unwrap_or_default();
+        std::env::set_var("PATH", format!("{}:{}", stub_dir.display(), original_path));
+
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>Label</key><string>{}</string>
+<key>ProgramArguments</key><array><string>/bin/sh</string><string>-c</string><string>echo run >> {}</string></array>
+<key>RunAtLoad</key><true/>
+</dict></plist>"#,
+            label,
+            marker.display()
+        );
+        fs::write(&plist, xml).unwrap();
+
+        let manifest = manifest_path().expect("需要配置目录");
+        let original_manifest = fs::read_to_string(&manifest).ok();
+        let guard = SopGuard {
+            plist: plist.clone(),
+            marker: marker.clone(),
+            manifest: manifest.clone(),
+            original_manifest,
+            original_path,
+            stub_dir: stub_dir.clone(),
+            state: state.clone(),
+        };
+
+        // 1) 加载测试项，桩模拟 RunAtLoad 落标记
+        run_launchctl(&["bootstrap", &domain, &plist.to_string_lossy()])
+            .expect("测试 LaunchAgent 应能加载");
+        assert!(loaded_labels().contains(&label), "加载后应出现在 launchctl list");
+        assert!(marker.exists(), "RunAtLoad 应写入标记文件");
+
+        // 2) 走发布版同一条禁用命令
+        let msg = disable_startup_item(label.clone()).await.expect("禁用应成功");
+        assert!(msg.contains("已禁用"));
+        assert!(!plist.exists(), "禁用后原 plist 应移走");
+        let trashed = home.join(".Trash").join(plist.file_name().unwrap());
+        assert!(trashed.exists(), "plist 应在废纸篓中可恢复");
+        assert!(!loaded_labels().contains(&label), "禁用后不应再加载");
+        let item = list_startup_items()
+            .unwrap()
+            .into_iter()
+            .find(|i| i.label == label)
+            .expect("已禁用项仍应出现在列表中");
+        assert!(!item.enabled, "扫描应显示该项已禁用");
+
+        // 3) 模拟重启：标记清零、按原路径加载应失败且不会被拉起
+        let _ = fs::remove_file(&marker);
+        assert!(
+            run_launchctl(&["bootstrap", &domain, &plist.to_string_lossy()]).is_err(),
+            "原路径已无可加载 plist"
+        );
+        assert!(!marker.exists(), "重启后测试项不应自动运行");
+
+        // 4) 走发布版同一条恢复命令
+        let msg = enable_startup_item(label.clone()).await.expect("恢复应成功");
+        assert!(msg.contains("已恢复"));
+        assert!(plist.exists(), "恢复后 plist 应回到原路径");
+        assert!(!trashed.exists(), "废纸篓中不应再有该项");
+        assert!(loaded_labels().contains(&label), "恢复后应重新加载");
+        run_launchctl(&["kickstart", "-k", &format!("{}/{}", domain, label)])
+            .expect("恢复后应可 kickstart");
+        assert!(marker.exists(), "恢复后 RunAtLoad 逻辑应再次生效");
+        let item = list_startup_items()
+            .unwrap()
+            .into_iter()
+            .find(|i| i.label == label)
+            .unwrap();
+        assert!(item.enabled, "扫描应显示该项已恢复启用");
+
+        drop(guard);
+    }
 }

@@ -252,4 +252,117 @@ mod tests {
     fn candidates_for_unknown_id_is_empty() {
         assert!(candidates_for("browser_cookies").is_empty());
     }
+
+    /// SOP 验收：实跑剪贴板痕迹清理，核对原文件完好、固定条目保留、Finder 痕迹零变化。
+    /// `com.apple.sharedfilelist` 受 TCC 保护，执行环境无法写入测试 sfl，
+    /// 因此用 scan 前后快照验证 sfl 分支未被误触（该分支另有白名单单测覆盖）。
+    /// 运行：`cargo test sop_privacy_clean_keeps_original_files -- --ignored --nocapture`
+    struct PrivacySopGuard {
+        originals: Vec<PathBuf>,
+        token: String,
+    }
+
+    impl Drop for PrivacySopGuard {
+        fn drop(&mut self) {
+            for path in &self.originals {
+                let _ = fs::remove_file(path);
+            }
+            let _ = crate::db::with_db(|conn| {
+                conn.execute(
+                    "DELETE FROM clip_entries WHERE content LIKE ?1",
+                    rusqlite::params![format!("%{}%", self.token)],
+                )?;
+                Ok(())
+            });
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "SOP 验收：会操作本机剪贴板数据库，需手动运行"]
+    async fn sop_privacy_clean_keeps_original_files() {
+        let _ = crate::db::init_db();
+        let token = format!("prism_sop_privacy_{}", uuid::Uuid::new_v4().simple());
+
+        // 两个「原文件」，剪贴板条目只记录它们的路径
+        let originals: Vec<PathBuf> = ["a", "b"]
+            .iter()
+            .map(|s| std::env::temp_dir().join(format!("{}_{}.txt", token, s)))
+            .collect();
+        for (i, path) in originals.iter().enumerate() {
+            fs::write(path, format!("original-{}", i)).unwrap();
+        }
+
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as f64;
+        crate::db::with_db(|conn| {
+            for (i, path) in originals.iter().enumerate() {
+                conn.execute(
+                    "INSERT INTO clip_entries (content, kind, created_at, pinned) VALUES (?1,'text',?2,0)",
+                    rusqlite::params![format!("file://{}", path.display()), ts + i as f64],
+                )?;
+            }
+            conn.execute(
+                "INSERT INTO clip_entries (content, kind, created_at, pinned) VALUES (?1,'text',?2,1)",
+                rusqlite::params![format!("file://{}", originals[0].display()), ts],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let guard = PrivacySopGuard {
+            originals: originals.clone(),
+            token: token.clone(),
+        };
+
+        let snapshot = |items: &[PrivacyItem]| -> Vec<(String, String, usize, u64, bool)> {
+            items
+                .iter()
+                .filter(|i| i.category == "finder")
+                .map(|i| (i.id.clone(), i.path.clone(), i.entry_count, i.size_bytes, i.exists))
+                .collect()
+        };
+        let before = scan_privacy_items().unwrap();
+        let finder_before = snapshot(&before);
+        let clips_before = before.iter().find(|i| i.id == "clipboard_history").unwrap();
+        assert!(clips_before.entry_count >= 2, "扫描应发现未固定剪贴板条目");
+
+        let msg = clean_privacy_items(vec!["clipboard_history".to_string()])
+            .await
+            .expect("清理应成功");
+        assert!(msg.contains("未删除任何原文件"));
+
+        // Finder 最近项目痕迹前后完全一致
+        let after = scan_privacy_items().unwrap();
+        assert_eq!(snapshot(&after), finder_before, "未选中的 Finder 痕迹不应变化");
+
+        let (unpinned, pinned) = crate::db::with_db(|conn| {
+            let unpinned: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM clip_entries WHERE content LIKE ?1 AND pinned = 0",
+                rusqlite::params![format!("%{}%", token)],
+                |r| r.get(0),
+            )?;
+            let pinned: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM clip_entries WHERE content LIKE ?1 AND pinned = 1",
+                rusqlite::params![format!("%{}%", token)],
+                |r| r.get(0),
+            )?;
+            Ok((unpinned, pinned))
+        })
+        .unwrap();
+        assert_eq!(unpinned, 0, "未固定条目应被清空");
+        assert_eq!(pinned, 1, "固定条目必须保留");
+
+        // 原文件完好
+        for (i, path) in originals.iter().enumerate() {
+            assert_eq!(
+                fs::read_to_string(path).unwrap(),
+                format!("original-{}", i),
+                "原文件不应被清理"
+            );
+        }
+
+        drop(guard);
+    }
 }
