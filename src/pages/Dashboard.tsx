@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import ResultDialog from '../components/ResultDialog';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -15,45 +15,107 @@ interface MonitorTick {
   network: { received_kbps: number; transmitted_kbps: number };
 }
 
-/** 旧的一次性系统信息命令，仅用于拿首帧，字段映射到 MonitorTick */
+interface DeviceInfo {
+  name: string;
+  model: string;
+  cpu: string;
+  physical_cores: number;
+  logical_cores: number;
+  memory_gb: number;
+  gpu: string;
+  os_version: string;
+  arch: string;
+  uptime_secs: number;
+}
+
 interface SystemInfo {
   cpu?: { usage_percent: number; core_count: number };
   memory?: { used_percent: number; total_mb: number; used_mb: number };
   disks?: { name: string; used_percent: number; total_gb: number; available_gb: number }[];
 }
 
-interface ProcessItem {
-  pid: number;
+interface CleanItem {
+  id: string;
   name: string;
-  memory_mb: number;
-  cpu_percent: number;
+  size_bytes: number;
+  risk: string;
+  auto_clean: boolean;
+}
+
+interface OperationItem {
+  id: number;
+  action: string;
+  target: string;
+  freed_bytes: number;
+  created_at: string;
 }
 
 interface UpdateInfo {
   hasUpdate: boolean;
   version?: string;
   downloadUrl?: string;
-  note?: string;
-  error?: string;
+}
+
+type RangeDays = 7 | 30 | 90;
+
+const gb = (v: number) => `${v.toFixed(2)} GB`;
+const mb = (bytes: number) => bytes >= 1_000_000_000
+  ? `${(bytes / 1_000_000_000).toFixed(2)} GB`
+  : `${(bytes / 1_000_000).toFixed(2)} MB`;
+
+/** <70 绿 / <90 黄 / >=90 红，统一语义色 */
+type Level = 'good' | 'warn' | 'bad';
+const levelOf = (p: number): Level => (p < 70 ? 'good' : p < 90 ? 'warn' : 'bad');
+const barColor = (p: number) => levelOf(p) === 'good' ? '#5aa36b' : levelOf(p) === 'warn' ? '#e0a243' : '#dc5f5f';
+
+function formatUptime(secs: number): string {
+  if (!secs) return '—';
+  const d = Math.floor(secs / 86400);
+  const h = Math.floor((secs % 86400) / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  return `${d} 天 ${h} 小时 ${m} 分钟`;
+}
+
+function utcDay(s: string): string {
+  // SQLite datetime('now') 是 UTC，按 UTC 日期聚合避免本地时区把边界挪到前一天
+  return s.slice(0, 10);
 }
 
 export default function Dashboard() {
   const [tick, setTick] = useState<MonitorTick | null>(null);
-  const [topProcesses, setTopProcesses] = useState<ProcessItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [lastUpdated, setLastUpdated] = useState<string>('');
-  const [pageLoaded, setPageLoaded] = useState(false);
+  const [device, setDevice] = useState<DeviceInfo | null>(null);
+  const [cleanSize, setCleanSize] = useState(0);
+  const [cleanAt, setCleanAt] = useState('');
+  const [cleaning, setCleaning] = useState(false);
+  const [operations, setOperations] = useState<OperationItem[]>([]);
+  const [range, setRange] = useState<RangeDays>(30);
   const [live, setLive] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [result, setResult] = useState<{ title: string; message: string; tone: 'success' | 'error' } | null>(null);
+  const [pageLoaded, setPageLoaded] = useState(false);
 
   const stamp = () => new Date().toLocaleTimeString('zh-CN', { hour12: false });
 
-  // 首帧：复用稳定注册的 get_system_info，不必等后台循环的第一个 2 秒 tick。
-  // 网络速率依赖 delta，首帧固定为 0，收到首个 monitor://tick 后即被真实值替换。
+  const loadQuickClean = useCallback(async () => {
+    setCleaning(true);
+    try {
+      const items = await invoke<CleanItem[]>('scan_clean_items');
+      setCleanSize(items.reduce((s, i) => s + (i.size_bytes || 0), 0));
+      setCleanAt(new Date().toLocaleString('zh-CN', { hour12: false }));
+    } catch (e) {
+      console.error('quick clean scan failed:', e);
+    } finally {
+      setCleaning(false);
+    }
+  }, []);
+
   const load = useCallback(async () => {
     try {
-      const info = await invoke<SystemInfo>('get_system_info');
+      const [info, dev, ops] = await Promise.all([
+        invoke<SystemInfo>('get_system_info'),
+        invoke<DeviceInfo>('get_device_info'),
+        invoke<OperationItem[]>('list_operations', { limit: 1000 }),
+      ]);
       const d = info.disks?.[0];
       setTick({
         ts: Math.floor(Date.now() / 1000),
@@ -74,71 +136,63 @@ export default function Dashboard() {
         },
         network: { received_kbps: 0, transmitted_kbps: 0 },
       });
+      setDevice(dev);
+      setOperations(ops);
       setPageLoaded(true);
-
-      const procs = await invoke<ProcessItem[]>('get_processes', { limit: 5 });
-      setTopProcesses(procs);
-
-      setLastUpdated(stamp());
+      void loadQuickClean();
     } catch (e) {
-      console.error('Failed to load monitor snapshot:', e);
-    } finally {
-      setLoading(false);
+      console.error('Failed to load overview:', e);
     }
-  }, []);
+  }, [loadQuickClean]);
 
-  // 之后完全由后端 2 秒推送驱动，不再轮询整页数据
   useEffect(() => {
-    load();
+    void load();
     let unlisten: (() => void) | undefined;
     let cancelled = false;
     listen<MonitorTick>('monitor://tick', (event) => {
       if (cancelled) return;
       setTick(event.payload);
       setLive(true);
-      setLastUpdated(stamp());
     }).then((f) => {
-      if (cancelled) f();
-      else unlisten = f;
+      if (cancelled) f(); else unlisten = f;
     }).catch((e) => console.error('Failed to listen monitor://tick:', e));
-
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
+    return () => { cancelled = true; unlisten?.(); };
   }, [load]);
 
-  // Check for updates on mount (non-blocking)
   useEffect(() => {
     checkForUpdate().then(setUpdateInfo).catch(console.error);
   }, []);
 
-  if (loading && !tick) {
-    return (
-      <div className="space-y-6 animate-pulse">
-        <div className="h-8 w-32 bg-gray-200 dark:bg-gray-700 rounded-lg" />
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {[1, 2, 3].map(i => (
-            <div key={i} className="h-40 bg-white dark:bg-gray-800 rounded-xl card-shadow" />
-          ))}
-        </div>
-      </div>
-    );
-  }
+  // 清理记录按 UTC 日期聚合：过去 N 天，每天释放字节数
+  const bars = useMemo(() => {
+    const days: { key: string; bytes: number }[] = [];
+    const today = new Date();
+    for (let i = range - 1; i >= 0; i--) {
+      const d = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - i));
+      days.push({ key: d.toISOString().slice(0, 10), bytes: 0 });
+    }
+    const index = new Map(days.map((d, i) => [d.key, i]));
+    operations.forEach((op) => {
+      const i = index.get(utcDay(op.created_at));
+      if (i !== undefined) days[i].bytes += Math.max(0, op.freed_bytes || 0);
+    });
+    return days;
+  }, [operations, range]);
 
-  const cpu = tick && { usage_percent: tick.cpu_percent, core_count: tick.core_count };
-  const mem = tick?.memory;
-  const disk = tick?.disk;
+  const rangeOps = useMemo(() => {
+    const cutoff = new Date();
+    cutoff.setUTCDate(cutoff.getUTCDate() - range);
+    const key = cutoff.toISOString().slice(0, 10);
+    return operations.filter((op) => utcDay(op.created_at) >= key);
+  }, [operations, range]);
+  const rangeFreed = rangeOps.reduce((s, op) => s + Math.max(0, op.freed_bytes || 0), 0);
+  const maxBar = Math.max(...bars.map((b) => b.bytes), 1);
 
-  const getStatusColor = (percent: number) => {
-    if (percent < 70) return 'from-green-400 to-green-500';
-    if (percent < 90) return 'from-yellow-400 to-yellow-500';
-    return 'from-red-400 to-red-500';
-  };
+  const navigateTo = (hash: string) => { window.location.hash = hash; };
 
   const handleCleanTemp = async () => {
     try {
-      const res = await invoke<{ message?: string; freed_bytes?: number; cleaned_count?: number }>('clean_temp_files');
+      const res = await invoke<{ message?: string }>('clean_temp_files');
       setResult({ title: '清理完成', message: res?.message || '临时文件已清理', tone: 'success' });
       await load();
     } catch (e) {
@@ -146,270 +200,196 @@ export default function Dashboard() {
     }
   };
 
-  const handleCleanMemory = async () => {
-    try {
-      const res = await invoke<{ message?: string; skipped?: boolean }>('clean_memory');
-      setResult({ title: '内存整理完成', message: res?.message || '内存已整理', tone: 'success' });
-      await load();
-    } catch (e) {
-      setResult({ title: '整理失败', message: String(e), tone: 'error' });
-    }
-  };
+  if (!tick && !pageLoaded) {
+    return (
+      <div className="space-y-4 animate-pulse">
+        <div className="h-8 w-28 rounded-lg bg-[#e8ddce]" />
+        <div className="grid grid-cols-2 gap-4">
+          {[1, 2, 3, 4].map((i) => <div key={i} className="h-44 rounded-xl bg-white/70" />)}
+        </div>
+      </div>
+    );
+  }
 
-  const navigateTo = (hash: string) => {
-    window.location.hash = hash;
-  };
+  const cpuPct = tick?.cpu_percent ?? 0;
+  const memPct = tick?.memory.used_percent ?? 0;
+  const diskPct = tick?.disk.used_percent ?? 0;
+  const rx = tick?.network.received_kbps ?? 0;
+  const tx = tick?.network.transmitted_kbps ?? 0;
+
+  const stat = (label: string, value: string, percent: number | null, icon: string) => (
+    <div className="min-w-0 flex-1 px-3 first:pl-0 last:pr-0">
+      <div className="flex items-center gap-1.5 text-[11px] text-[#9a8a76]">
+        <span className="text-[13px]">{icon}</span><span>{label}</span>
+      </div>
+      <div className="mt-1 flex items-baseline gap-2">
+        <span className="text-xl font-semibold tabular-nums" style={{ color: percent === null ? '#3d3228' : barColor(percent) }}>{value}</span>
+        {percent !== null && <span className="text-[10px] text-[#b0a08b]">{percent.toFixed(0)}%</span>}
+      </div>
+      {percent !== null && (
+        <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-[#efe5d7]">
+          <div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.min(percent, 100)}%`, background: barColor(percent) }} />
+        </div>
+      )}
+    </div>
+  );
+
+  const infoRow = (label: string, value: string, copy?: string) => (
+    <div className="flex items-start justify-between gap-3 border-b border-[#f5efe6] py-1.5 last:border-b-0">
+      <span className="shrink-0 text-[11px] text-[#9a8a76]">{label}</span>
+      <span className="min-w-0 truncate text-right text-[11px] font-medium text-[#3d3228]" title={copy || value}>{value || '—'}</span>
+    </div>
+  );
 
   return (
-    <div className={`space-y-6 transition-all duration-500 ${pageLoaded ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'}`}>
-      {/* Header */}
+    <div className={`flex min-h-0 flex-col gap-4 pb-6 transition-all duration-500 ${pageLoaded ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'}`}>
+      {/* 顶部标题 */}
       <div className="flex items-center justify-between">
         <div>
           <div className="flex items-center gap-2">
-            <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">系统概览</h2>
-            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs ${
-              live
-                ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
-                : 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400'
-            }`}>
-              <span className={`w-1.5 h-1.5 rounded-full ${live ? 'bg-green-500 animate-pulse' : 'bg-gray-400'}`} />
-              {live ? '实时监控' : '连接中'}
+            <h2 className="text-xl font-semibold text-[#3d3228]">概览</h2>
+            <span className={`rounded-full px-2 py-0.5 text-[10px] ${live ? 'bg-green-100 text-green-700' : 'bg-[#f0e8dc] text-[#9a8a76]'}`}>
+              {live ? '● 实时监控' : '○ 连接中'}
             </span>
+            {updateInfo?.hasUpdate && (
+              <a href={updateInfo.downloadUrl} target="_blank" rel="noopener noreferrer" className="rounded-full bg-orange-500 px-2 py-0.5 text-[10px] text-white">
+                新版 {updateInfo.version}
+              </a>
+            )}
           </div>
-          <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">最后更新: {lastUpdated}</p>
+          <p className="mt-0.5 text-[11px] text-[#9a8a76]">本机运行状态与清理概览</p>
         </div>
-        <div className="flex items-center gap-3">
-          {updateInfo?.hasUpdate && (
-            <a
-              href={updateInfo.downloadUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3 py-1.5 text-xs bg-orange-500 text-white rounded-lg hover:bg-orange-600 transition-colors flex items-center gap-1"
-            >
-              <span>🆕</span>
-              <span>新版 {updateInfo.version}</span>
-            </a>
-          )}
-          <button
-            onClick={load}
-            disabled={loading}
-            className="px-4 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-all disabled:opacity-50 flex items-center gap-2"
-          >
-            <span>{loading ? '刷新中...' : '🔄 刷新'}</span>
-          </button>
-        </div>
+        <button onClick={() => void load()} className="rounded-lg border border-[#e4d7c5] bg-white px-3 py-1.5 text-[11px] text-[#6b5c4b] hover:bg-[#faf4ea]">🔄 刷新</button>
       </div>
 
-      {/* System Status Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* CPU Card */}
-        <div className="bg-white dark:bg-gray-800 rounded-xl p-6 card-shadow hover:shadow-lg transition-shadow">
-          <div className="flex items-start justify-between mb-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center text-xl">
-                🧠
-              </div>
-              <div>
-                <p className="text-sm text-gray-500 dark:text-gray-400">CPU</p>
-                <p className="text-2xl font-bold text-gray-900 dark:text-white">
-                  {cpu?.usage_percent.toFixed(1)}%
-                </p>
-              </div>
-            </div>
-            <span className="text-xs text-gray-400">{cpu?.core_count} 核</span>
+      {/* 第一行：设备状态 + 设备信息 */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <section className="rounded-xl border border-[#e8ddce] bg-white p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-[#3d3228]">设备状态</h3>
+            <button onClick={() => navigateTo('#activity')} className="text-[11px] text-orange-600 hover:text-orange-700" title="打开活动监视器">↗</button>
           </div>
-          <div className="relative pt-1">
-            <div className="flex mb-2 items-center justify-between">
-              <span className="text-xs font-semibold inline-block py-1 px-2 uppercase rounded-full text-blue-600 bg-blue-200 dark:bg-blue-900 dark:text-blue-400">
-                {(cpu?.usage_percent ?? 0) < 70 ? '正常' : (cpu?.usage_percent ?? 0) < 90 ? '负载较高' : '高负载'}
-              </span>
+          <div className="flex divide-x divide-[#f0e8dc]">
+            {stat('CPU', `${cpuPct.toFixed(0)}%`, cpuPct, '🧠')}
+            {stat('内存', `${memPct.toFixed(0)}%`, memPct, '💾')}
+            {stat('磁盘', `${diskPct.toFixed(0)}%`, diskPct, '💿')}
+            <div className="min-w-0 flex-1 px-3 last:pr-0">
+              <div className="flex items-center gap-1.5 text-[11px] text-[#9a8a76]"><span className="text-[13px]">🌡️</span><span>CPU 温度</span></div>
+              <div className="mt-1 text-xl font-semibold tabular-nums text-[#3d3228]">—</div>
+              <div className="mt-1.5 text-[10px] text-[#b0a08b]">macOS 未开放</div>
             </div>
-            <div className="overflow-hidden h-2 mb-3 text-xs flex rounded bg-gray-200 dark:bg-gray-700">
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2 border-t border-[#f0e8dc] pt-3 text-[11px]">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1 text-[#9a8a76]">📶 Wi-Fi</span>
+              <span className="tabular-nums text-[#6b5c4b]">↑ {rx.toFixed(1)} KB/s　↓ {tx.toFixed(1)} KB/s</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1 text-[#9a8a76]">💽 磁盘</span>
+              <span className="text-[#b0a08b]">读写速率 —</span>
+            </div>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-[#e8ddce] bg-white p-4">
+          <div className="mb-2 flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-[#3d3228]">设备信息</h3>
+            <button
+              onClick={() => {
+                const text = [device?.name, device?.cpu, device?.gpu, `${device?.memory_gb.toFixed(1)} GB`, `macOS ${device?.os_version} · ${device?.arch}`].filter(Boolean).join('\n');
+                void navigator.clipboard?.writeText(text);
+              }}
+              className="text-[11px] text-orange-600 hover:text-orange-700" title="复制设备信息">⧉</button>
+          </div>
+          <div className="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
+            <div>
+              {infoRow('名称', device?.name || '')}
+              {infoRow('CPU', device?.cpu ? `${device.cpu} · ${device.logical_cores} 核 ${device.physical_cores} 线程` : '')}
+              {infoRow('内存', device?.memory_gb ? `${device.memory_gb.toFixed(1)} GB` : '')}
+            </div>
+            <div>
+              {infoRow('GPU', device?.gpu || '')}
+              {infoRow('系统', device?.os_version ? `macOS ${device.os_version} · ${device.arch?.toUpperCase()}` : '')}
+              {infoRow('运行时间', formatUptime(device?.uptime_secs || 0))}
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* 第二行：空间清理 + 磁盘空间 */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <section className="relative overflow-hidden rounded-xl border border-[#e8ddce] bg-white p-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-[#3d3228]">空间清理</h3>
+            <span className="text-[10px] text-[#b0a08b]">快速检查结果</span>
+          </div>
+          <div className="mt-3 text-3xl font-semibold text-orange-600 tabular-nums">{mb(cleanSize)}</div>
+          <p className="mt-1 text-[11px] text-[#9a8a76]">
+            {tick?.disk.mount_point || 'Macintosh HD'} · 检测时间：{cleanAt || '—'}
+          </p>
+          <div className="pointer-events-none absolute right-5 top-9 text-5xl opacity-40">🧹</div>
+          <div className="mt-4 flex items-center gap-3 border-t border-[#f0e8dc] pt-3">
+            <button onClick={() => navigateTo('#deepclean')} className="text-[11px] font-medium text-orange-600 hover:text-orange-700">查看并清理 ›</button>
+            <button onClick={() => void loadQuickClean()} disabled={cleaning} className="text-[11px] text-[#9a8a76] hover:text-[#6b5c4b] disabled:opacity-50">🔄 {cleaning ? '扫描中' : '重新检测'}</button>
+            <button onClick={() => void handleCleanTemp()} className="ml-auto rounded-lg bg-orange-500 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-orange-600">一键清理缓存</button>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-[#e8ddce] bg-white p-4">
+          <div className="flex items-center justify-between">
+            <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[#3d3228]">磁盘空间 <span className="text-[11px] font-normal text-[#9a8a76]">💽 {tick?.disk.mount_point || 'Macintosh HD'}</span></h3>
+            <button onClick={() => navigateTo('#storage')} className="text-[11px] text-orange-600 hover:text-orange-700" title="打开磁盘空间分析">↗</button>
+          </div>
+          <p className="mt-3 text-[11px] text-[#9a8a76]">可用空间</p>
+          <div className="mt-0.5 text-3xl font-semibold text-[#3d3228] tabular-nums">{gb(tick?.disk.available_gb || 0)}</div>
+          <div className="mt-4 h-2 overflow-hidden rounded-full bg-[#efe5d7]">
+            <div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.min(diskPct, 100)}%`, background: barColor(diskPct) }} />
+          </div>
+          <div className="mt-1.5 flex items-center justify-between text-[10px] text-[#9a8a76]">
+            <span>总容量 {gb(tick?.disk.total_gb || 0)}</span>
+            <span>已用 {gb(Math.max(0, (tick?.disk.total_gb || 0) - (tick?.disk.available_gb || 0)))}</span>
+          </div>
+          <div className="mt-3 border-t border-[#f0e8dc] pt-3 text-right">
+            <button onClick={() => navigateTo('#storage')} className="text-[11px] text-orange-600 hover:text-orange-700">空间分析 ›</button>
+          </div>
+        </section>
+      </div>
+
+      {/* 第三行：清理记录 */}
+      <section className="rounded-xl border border-[#e8ddce] bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-4">
+            <h3 className="text-sm font-semibold text-[#3d3228]">清理记录</h3>
+            <button onClick={() => navigateTo('#history')} className="text-[11px] text-[#9a8a76] hover:text-orange-600">操作历史 ›</button>
+          </div>
+          <div className="flex items-center gap-1 rounded-lg bg-[#f7f1e8] p-0.5">
+            {([7, 30, 90] as RangeDays[]).map((d) => (
+              <button key={d} onClick={() => setRange(d)} className={`rounded-md px-2.5 py-1 text-[11px] ${range === d ? 'bg-white font-semibold text-orange-600 shadow-sm' : 'text-[#9a8a76]'}`}>{d} 天</button>
+            ))}
+          </div>
+        </div>
+        <div className="mt-3 flex items-baseline gap-3 border-b border-[#f5efe6] pb-3">
+          <span className="text-[11px] text-[#9a8a76]">已清理数据</span>
+          <span className="text-xl font-semibold text-orange-600 tabular-nums">{mb(rangeFreed)}</span>
+          <span className="text-[11px] text-[#9a8a76]">{rangeOps.length} 次清理</span>
+        </div>
+        {/* 柱状图：纯 flex 实现，按 UTC 日期 */}
+        <div className="mt-4 flex h-32 items-end gap-1 overflow-hidden">
+          {bars.map((b, i) => (
+            <div key={b.key} className="group relative flex h-full min-w-0 flex-1 items-end" title={`${b.key} · ${mb(b.bytes)}`}>
               <div
-                style={{ width: `${Math.min(cpu?.usage_percent || 0, 100)}%` }}
-                className={`shadow-none flex flex-col text-center whitespace-nowrap text-white justify-center bg-gradient-to-r ${getStatusColor(cpu?.usage_percent || 0)} transition-all duration-700 ease-out`}
+                className="w-full rounded-t bg-orange-300 transition-all group-hover:bg-orange-500"
+                style={{ height: b.bytes > 0 ? `${Math.max(4, (b.bytes / maxBar) * 100)}%` : '2px', background: b.bytes > 0 ? undefined : '#e8ddce' }}
               />
-            </div>
-            <div className="flex items-end gap-1 h-8" title="各核心实时利用率">
-              {(tick?.per_core ?? []).map((usage, i) => (
-                <div key={i} className="flex-1 flex flex-col justify-end h-full rounded-sm bg-blue-100 dark:bg-blue-900/40 overflow-hidden">
-                  <div
-                    className="w-full bg-blue-500 dark:bg-blue-400 transition-all duration-700 ease-out"
-                    style={{ height: `${Math.max(4, Math.min(usage, 100))}%` }}
-                  />
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Memory Card */}
-        <div className="bg-white dark:bg-gray-800 rounded-xl p-6 card-shadow hover:shadow-lg transition-shadow">
-          <div className="flex items-start justify-between mb-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-purple-100 dark:bg-purple-900/30 flex items-center justify-center text-xl">
-                💾
-              </div>
-              <div>
-                <p className="text-sm text-gray-500 dark:text-gray-400">内存</p>
-                <p className="text-2xl font-bold text-gray-900 dark:text-white">
-                  {mem?.used_percent.toFixed(1)}%
-                </p>
-              </div>
-            </div>
-            <span className="text-xs text-gray-400">{((mem?.total_mb || 0) / 1024).toFixed(1)} GB</span>
-          </div>
-          <div className="relative pt-1">
-            <div className="flex mb-2 items-center justify-between">
-              <span className="text-xs font-semibold inline-block py-1 px-2 uppercase rounded-full text-purple-600 bg-purple-200 dark:bg-purple-900 dark:text-purple-400">
-                {(mem?.used_percent ?? 0) < 70 ? '充足' : (mem?.used_percent ?? 0) < 90 ? '建议关闭应用' : '紧张'}
-              </span>
-            </div>
-            <div className="overflow-hidden h-2 mb-4 text-xs flex rounded bg-gray-200 dark:bg-gray-700">
-              <div 
-                style={{ width: `${Math.min(mem?.used_percent || 0, 100)}%` }}
-                className={`shadow-none flex flex-col text-center whitespace-nowrap text-white justify-center bg-gradient-to-r ${getStatusColor(mem?.used_percent || 0)} transition-all duration-700 ease-out`}
-              />
-            </div>
-            <p className="text-xs text-gray-500 dark:text-gray-400">{mem?.used_mb} MB / {mem?.total_mb} MB</p>
-          </div>
-        </div>
-
-        {/* Disk Card */}
-        <div className="bg-white dark:bg-gray-800 rounded-xl p-6 card-shadow hover:shadow-lg transition-shadow">
-          <div className="flex items-start justify-between mb-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-orange-100 dark:bg-orange-900/30 flex items-center justify-center text-xl">
-                💿
-              </div>
-              <div>
-                <p className="text-sm text-gray-500 dark:text-gray-400">磁盘</p>
-                <p className="text-2xl font-bold text-gray-900 dark:text-white">
-                  {disk?.used_percent.toFixed(1)}%
-                </p>
-              </div>
-            </div>
-            <span className="text-xs text-gray-400">启动磁盘 {disk?.mount_point}</span>
-          </div>
-          <div className="relative pt-1">
-            <div className="flex mb-2 items-center justify-between">
-              <span className="text-xs font-semibold inline-block py-1 px-2 uppercase rounded-full text-orange-600 bg-orange-200 dark:bg-orange-900 dark:text-orange-400">
-                {(disk?.used_percent ?? 0) < 70 ? '空间充足' : (disk?.used_percent ?? 0) < 90 ? '空间不足' : '空间危险'}
-              </span>
-            </div>
-            <div className="overflow-hidden h-2 mb-4 text-xs flex rounded bg-gray-200 dark:bg-gray-700">
-              <div 
-                style={{ width: `${Math.min(disk?.used_percent || 0, 100)}%` }}
-                className={`shadow-none flex flex-col text-center whitespace-nowrap text-white justify-center bg-gradient-to-r ${getStatusColor(disk?.used_percent || 0)} transition-all duration-700 ease-out`}
-              />
-            </div>
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              {((disk?.total_gb ?? 0) - (disk?.available_gb ?? 0)).toFixed(1)} GB / {(disk?.total_gb ?? 0).toFixed(1)} GB
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Realtime Network */}
-      <div className="bg-white dark:bg-gray-800 rounded-xl p-4 card-shadow flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-2">
-          <span className="text-xl">🌐</span>
-          <div>
-            <h3 className="text-sm font-medium text-gray-900 dark:text-white">实时网络流量</h3>
-            <p className="text-xs text-gray-500 dark:text-gray-400">每 2 秒采样 · 不含本机环回</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-6">
-          <div className="text-right">
-            <p className="text-xs text-gray-500 dark:text-gray-400">下载</p>
-            <p className="text-lg font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
-              {(tick?.network.received_kbps ?? 0).toFixed(1)} <span className="text-xs font-normal">KB/s</span>
-            </p>
-          </div>
-          <div className="text-right">
-            <p className="text-xs text-gray-500 dark:text-gray-400">上传</p>
-            <p className="text-lg font-semibold text-purple-600 dark:text-purple-400 tabular-nums">
-              {(tick?.network.transmitted_kbps ?? 0).toFixed(1)} <span className="text-xs font-normal">KB/s</span>
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Top Processes */}
-      <div className="bg-white dark:bg-gray-800 rounded-xl p-6 card-shadow">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-medium text-gray-900 dark:text-white">内存占用 TOP5</h3>
-          <button onClick={() => navigateTo('#processes')} className="text-sm text-blue-600 hover:text-blue-700">查看全部 →</button>
-        </div>
-        <div className="space-y-2">
-          {topProcesses.map((proc, idx) => (
-            <div key={proc.pid} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors">
-              <div className="flex items-center gap-3">
-                <span className="w-6 h-6 rounded-full bg-gray-200 dark:bg-gray-600 flex items-center justify-center text-xs font-medium text-gray-600 dark:text-gray-300">
-                  {idx + 1}
-                </span>
-                <div>
-                  <p className="font-medium text-gray-900 dark:text-white text-sm">{proc.name}</p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">PID: {proc.pid}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-4">
-                <div className="w-24">
-                  <div className="h-1.5 bg-gray-200 dark:bg-gray-600 rounded-full overflow-hidden">
-                    <div 
-                      className="h-full bg-gradient-to-r from-blue-400 to-blue-600 rounded-full transition-all duration-500"
-                      style={{ width: `${Math.min(proc.memory_mb / ((mem?.total_mb || 1) * 0.05) * 100, 100)}%` }}
-                    />
-                  </div>
-                </div>
-                <span className="text-sm font-medium text-gray-700 dark:text-gray-300 w-16 text-right">{proc.memory_mb} MB</span>
-              </div>
             </div>
           ))}
         </div>
-      </div>
-
-      {/* Quick Actions */}
-      <div className="bg-white dark:bg-gray-800 rounded-xl p-6 card-shadow">
-        <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-4">快速操作</h3>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <button
-            onClick={handleCleanMemory}
-            className="flex flex-col items-center gap-2 p-4 bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-700 dark:to-gray-800 rounded-xl hover:from-purple-50 hover:to-purple-100 dark:hover:from-purple-900/20 dark:hover:to-purple-800/20 transition-all hover:shadow-md group"
-          >
-            <span className="text-2xl group-hover:scale-110 transition-transform">⚡</span>
-            <span className="text-sm text-gray-700 dark:text-gray-300 font-medium">整理内存</span>
-          </button>
-          <button
-            onClick={handleCleanTemp}
-            className="flex flex-col items-center gap-2 p-4 bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-700 dark:to-gray-800 rounded-xl hover:from-blue-50 hover:to-blue-100 dark:hover:from-blue-900/20 dark:hover:to-blue-800/20 transition-all hover:shadow-md group"
-          >
-            <span className="text-2xl group-hover:scale-110 transition-transform">🧹</span>
-            <span className="text-sm text-gray-700 dark:text-gray-300 font-medium">清理缓存</span>
-          </button>
-          <button
-            onClick={() => navigateTo('#files')}
-            className="flex flex-col items-center gap-2 p-4 bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-700 dark:to-gray-800 rounded-xl hover:from-purple-50 hover:to-purple-100 dark:hover:from-purple-900/20 dark:hover:to-purple-800/20 transition-all hover:shadow-md group"
-          >
-            <span className="text-2xl group-hover:scale-110 transition-transform">🔍</span>
-            <span className="text-sm text-gray-700 dark:text-gray-300 font-medium">大文件扫描</span>
-          </button>
-          <button
-            onClick={() => navigateTo('#processes')}
-            className="flex flex-col items-center gap-2 p-4 bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-700 dark:to-gray-800 rounded-xl hover:from-green-50 hover:to-green-100 dark:hover:from-green-900/20 dark:hover:to-green-800/20 transition-all hover:shadow-md group"
-          >
-            <span className="text-2xl group-hover:scale-110 transition-transform">📊</span>
-            <span className="text-sm text-gray-700 dark:text-gray-300 font-medium">进程查看</span>
-          </button>
-          <button
-            onClick={() => navigateTo('#tasks')}
-            className="flex flex-col items-center gap-2 p-4 bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-700 dark:to-gray-800 rounded-xl hover:from-orange-50 hover:to-orange-100 dark:hover:from-orange-900/20 dark:hover:to-orange-800/20 transition-all hover:shadow-md group"
-          >
-            <span className="text-2xl group-hover:scale-110 transition-transform">⏰</span>
-            <span className="text-sm text-gray-700 dark:text-gray-300 font-medium">定时任务</span>
-          </button>
+        <div className="mt-1.5 flex justify-between text-[10px] text-[#b0a08b]">
+          <span>{bars[0]?.key.slice(5)}</span>
+          <span>{bars[Math.floor(bars.length / 2)]?.key.slice(5)}</span>
+          <span>{bars[bars.length - 1]?.key.slice(5)}</span>
         </div>
-      </div>
+      </section>
 
       <ResultDialog
         open={!!result}

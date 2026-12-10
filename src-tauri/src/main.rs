@@ -17,6 +17,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             // System info
             modules::system::get_system_info,
+            modules::device::get_device_info,
             modules::system::get_processes,
             modules::system::kill_process,
             modules::system::clean_memory,

@@ -45,11 +45,29 @@ pub struct NetworkSnap {
     pub transmitted_kbps: f64,
 }
 
+/// 累加所有非环回接口的自启动以来累计字节数
+fn total_network_bytes(nets: &sysinfo::Networks) -> (u64, u64) {
+    let mut rx = 0u64;
+    let mut tx = 0u64;
+    for (name, data) in nets.list() {
+        if name == "lo0" || name.contains("lo") {
+            continue;
+        }
+        rx = rx.saturating_add(data.received());
+        tx = tx.saturating_add(data.transmitted());
+    }
+    (rx, tx)
+}
+
 /// 采样器：跨 tick 持有 sysinfo 实例，保证 delta 语义正确
 struct Sampler {
     sys: System,
     nets: sysinfo::Networks,
     core_count: usize,
+    /// 上次累计收/发字节，用于算两次采样间的真实速率
+    last_rx: u64,
+    last_tx: u64,
+    last_tick_at: std::time::Instant,
 }
 
 impl Sampler {
@@ -58,11 +76,18 @@ impl Sampler {
         sys.refresh_cpu_usage();
         sys.refresh_memory();
         let core_count = sys.physical_core_count().unwrap_or(0);
-        let nets = sysinfo::Networks::new_with_refreshed_list();
         // 首次刷新只为拿到基线，delta 在下一 tick 才有效；先把 CPU/内存落一帧。
         sys.refresh_all();
-        let _ = core_count;
-        Sampler { sys, nets, core_count }
+        let nets = sysinfo::Networks::new_with_refreshed_list();
+        let (rx, tx) = total_network_bytes(&nets);
+        Sampler {
+            sys,
+            nets,
+            core_count,
+            last_rx: rx,
+            last_tx: tx,
+            last_tick_at: std::time::Instant::now(),
+        }
     }
 
     fn tick(&mut self) -> MonitorTick {
@@ -72,16 +97,16 @@ impl Sampler {
 
         let per_core: Vec<f32> = self.sys.cpus().iter().map(|c| c.cpu_usage()).collect();
 
-        // 网络：累加所有非环回接口的增量
-        let mut received: u64 = 0;
-        let mut transmitted: u64 = 0;
-        for (name, data) in self.nets.list() {
-            if name == "lo0" || name.contains("lo") {
-                continue; // 排除 macOS 环回，避免把本机流量算进统计
-            }
-            received += data.received();
-            transmitted += data.transmitted();
-        }
+        // 网络：累计字节按两次采样间隔换算成 KB/s，不能把累计值直接当速率显示
+        let (rx_total, tx_total) = total_network_bytes(&self.nets);
+        let secs = self.last_tick_at.elapsed().as_secs_f64().max(0.001);
+        let rx_delta = rx_total.saturating_sub(self.last_rx);
+        let tx_delta = tx_total.saturating_sub(self.last_tx);
+        let received = rx_delta as f64 / 1024.0 / secs;
+        let transmitted = tx_delta as f64 / 1024.0 / secs;
+        self.last_rx = rx_total;
+        self.last_tx = tx_total;
+        self.last_tick_at = std::time::Instant::now();
 
         let total = self.sys.total_memory();
         let free = self.sys.free_memory();
@@ -104,8 +129,8 @@ impl Sampler {
             },
             disk,
             network: NetworkSnap {
-                received_kbps: received as f64 / 1024.0,
-                transmitted_kbps: transmitted as f64 / 1024.0,
+                received_kbps: received,
+                transmitted_kbps: transmitted,
             },
         }
     }
