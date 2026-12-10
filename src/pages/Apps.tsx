@@ -7,9 +7,14 @@ interface AppEntry {
   path: string;
   size_mb: number;
   data_size_mb: number;
+  total_size_mb: number;
   category: string;
   running: boolean;
   uninstallable: boolean;
+  needs_admin: boolean;
+  version: string;
+  last_used: string;
+  install_date: string;
 }
 
 interface AppDataItem {
@@ -29,7 +34,22 @@ interface AppInspect {
   notes: string[];
 }
 
-type AppTab = 'all' | 'uninstallable' | 'running' | 'system';
+type AppTab = 'all' | 'uninstallable' | 'admin' | 'running' | 'system';
+
+/** 与 MangoDisk 一致的四类互斥状态：不可卸载 > 需关闭 > 需管理员 > 可卸载 */
+type AppStatus = 'uninstallable' | 'admin' | 'running' | 'system';
+const appStatus = (a: AppEntry): AppStatus =>
+  !a.uninstallable ? 'system'
+  : a.running ? 'running'
+  : a.needs_admin ? 'admin'
+  : 'uninstallable';
+
+const statusLabels: Record<AppStatus, string> = {
+  uninstallable: '可卸载',
+  admin: '需管理员权限',
+  running: '需关闭应用',
+  system: '不可卸载',
+};
 
 const categoryLabels: Record<string, string> = {
   Productivity: '生产力',
@@ -107,42 +127,40 @@ export default function Apps() {
     });
   };
 
-  const counts = useMemo(() => ({
-    all: apps.length,
-    uninstallable: apps.filter((a) => a.uninstallable).length,
-    running: apps.filter((a) => a.running).length,
-    system: apps.filter((a) => !a.uninstallable).length,
-  }), [apps]);
+  const counts = useMemo(() => {
+    const c = { all: apps.length, uninstallable: 0, admin: 0, running: 0, system: 0 };
+    apps.forEach((a) => { c[appStatus(a)] += 1; });
+    return c;
+  }, [apps]);
 
   const filtered = apps.filter((a) => {
-    const byTab = tab === 'all'
-      || (tab === 'uninstallable' && a.uninstallable)
-      || (tab === 'running' && a.running)
-      || (tab === 'system' && !a.uninstallable);
+    const byTab = tab === 'all' || appStatus(a) === tab;
     const q = keyword.trim().toLowerCase();
     const byKeyword = !q || a.name.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || a.path.toLowerCase().includes(q);
     return byTab && byKeyword;
   });
 
   const selectedApps = apps.filter((a) => selected.has(a.id));
-  const selectedBytes = selectedApps.reduce((s, a) => s + a.size_mb + a.data_size_mb, 0);
-  const totalBytes = apps.reduce((s, a) => s + a.size_mb + a.data_size_mb, 0);
+  const selectedBytes = selectedApps.reduce((s, a) => s + (a.total_size_mb || a.size_mb + a.data_size_mb), 0);
+  const totalBytes = apps.reduce((s, a) => s + (a.total_size_mb || a.size_mb + a.data_size_mb), 0);
 
   const uninstallSelected = async () => {
-    for (const app of selectedApps.filter((a) => a.uninstallable)) {
+    const targets = selectedApps.filter((a) => appStatus(a) === 'uninstallable');
+    for (const app of targets) {
       try {
         await invoke<string>('uninstall_app', { path: app.path });
       } catch (e) {
         setNotice(`${app.name} 卸载失败：${e}`);
       }
     }
-    setNotice(`已尝试卸载 ${selectedApps.filter((a) => a.uninstallable).length} 个应用`);
+    setNotice(`已尝试卸载 ${targets.length} 个应用`);
     await loadApps();
   };
 
   const tabs: { id: AppTab; label: string }[] = [
     { id: 'all', label: '全部' },
     { id: 'uninstallable', label: '可卸载' },
+    { id: 'admin', label: '需管理员权限' },
     { id: 'running', label: '需关闭应用' },
     { id: 'system', label: '不可卸载' },
   ];
@@ -196,7 +214,7 @@ export default function Apps() {
           <span className="w-8" />
           <span className="flex-1">应用名称</span>
           <span className="w-28">状态</span>
-          <span className="w-28 text-right">占用大小</span>
+          <span className="w-28 text-right">总大小</span>
           <span className="w-24 text-right">关联数据</span>
           <span className="w-12" />
         </div>
@@ -213,26 +231,37 @@ export default function Apps() {
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium text-[#3d3228]">{app.name}</span>
-                    <span className="block truncate text-[10px] text-[#a08e7a]" title={app.path}>{app.id} · {categoryLabels[app.category] || app.category}</span>
+                    <span className="block truncate text-[10px] text-[#a08e7a]" title={app.path}>
+                      {app.version && <span className="mr-1.5 text-[#8a7a66]">v{app.version}</span>}
+                      {app.id} · {categoryLabels[app.category] || app.category}
+                    </span>
                   </span>
                   <span className="w-28">
-                    {app.running
-                      ? <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] text-amber-700">需关闭应用</span>
-                      : app.uninstallable
-                        ? <span className="rounded bg-green-100 px-2 py-0.5 text-[10px] text-green-700">可卸载</span>
-                        : <span className="rounded bg-gray-100 px-2 py-0.5 text-[10px] text-gray-600">系统内置</span>}
+                    <span className={`rounded px-2 py-0.5 text-[10px] ${
+                      appStatus(app) === 'uninstallable' ? 'bg-green-100 text-green-700'
+                      : appStatus(app) === 'running' ? 'bg-amber-100 text-amber-700'
+                      : appStatus(app) === 'admin' ? 'bg-blue-100 text-blue-700'
+                      : 'bg-gray-100 text-gray-600'
+                    }`}>{statusLabels[appStatus(app)]}</span>
                   </span>
-                  <span className="w-28 text-right font-medium text-[#3d3228]">{formatSize(app.size_mb)}</span>
+                  <span className="w-28 text-right font-medium text-[#3d3228]">{formatSize(app.total_size_mb || app.size_mb + app.data_size_mb)}</span>
                   <span className="w-24 text-right text-[#6b5c4b]">{app.data_size_mb > 0 ? formatSize(app.data_size_mb) : '—'}</span>
                   <button onClick={() => setExpanded(isOpen ? null : app.id)} className="w-12 text-right text-[11px] text-orange-700">
                     {isOpen ? '收起' : '详情'}
                   </button>
                 </div>
                 {isOpen && (
-                  <div className="flex items-center gap-2 bg-[#fdfaf5] px-12 py-2.5 text-[11px] text-[#6b5c4b]">
-                    <span className="min-w-0 flex-1 truncate" title={app.path}>{app.path}</span>
-                    <button onClick={() => void openUninstall(app)} className="rounded border border-[#e4d7c5] bg-white px-2.5 py-1 hover:bg-[#faf4ea]">查看关联项</button>
-                    <button onClick={() => void openUninstall(app)} disabled={!app.uninstallable || app.running} className="rounded bg-orange-600 px-2.5 py-1 text-white hover:bg-orange-700 disabled:opacity-40">卸载</button>
+                  <div className="bg-[#fdfaf5] px-12 py-2.5 text-[11px] text-[#6b5c4b]">
+                    <div className="flex items-center gap-3">
+                      <span className="min-w-0 flex-1 truncate" title={app.path}>{app.path}</span>
+                      <span>上次使用 <b className="text-[#6b5c4b]">{app.last_used || '—'}</b></span>
+                      <span>安装日期 <b className="text-[#6b5c4b]">{app.install_date || '—'}</b></span>
+                    </div>
+                    <div className="mt-2 flex items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate text-[10px] text-[#a08e7a]">本体 {formatSize(app.size_mb)} + 关联数据 {formatSize(app.data_size_mb)}</span>
+                      <button onClick={() => void openUninstall(app)} className="rounded border border-[#e4d7c5] bg-white px-2.5 py-1 hover:bg-[#faf4ea]">查看关联项</button>
+                      <button onClick={() => void openUninstall(app)} disabled={appStatus(app) !== 'uninstallable'} className="rounded bg-orange-600 px-2.5 py-1 text-white hover:bg-orange-700 disabled:opacity-40">卸载</button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -246,7 +275,7 @@ export default function Apps() {
         <span className="text-xs text-[#6b5c4b]">已选择 <b className="text-[#3d3228]">{selected.size}</b> 个应用</span>
         <span className="text-xs text-[#6b5c4b]">预计释放 <b className="text-orange-700">{formatSize(selectedBytes)}</b></span>
         <button onClick={() => setSelected(new Set())} className="ml-4 text-xs text-[#9a8a76] hover:text-[#6b5c4b]">清除选择</button>
-        <button onClick={() => void uninstallSelected()} disabled={!selectedApps.some((a) => a.uninstallable)} className="ml-auto rounded-lg bg-orange-600 px-5 py-2 text-xs font-semibold text-white hover:bg-orange-700 disabled:opacity-40">
+        <button onClick={() => void uninstallSelected()} disabled={!selectedApps.some((a) => appStatus(a) === 'uninstallable')} className="ml-auto rounded-lg bg-orange-600 px-5 py-2 text-xs font-semibold text-white hover:bg-orange-700 disabled:opacity-40">
           卸载选中应用
         </button>
       </div>
@@ -290,7 +319,7 @@ export default function Apps() {
             )}
             <div className="mt-auto flex justify-end gap-3 pt-4">
               <button onClick={() => { setShowConfirm(null); setInspect(null); }} className="rounded-lg px-4 py-2 text-xs text-[#6b5c4b] hover:bg-[#faf4ea]">取消</button>
-              <button onClick={() => void uninstallApp(showConfirm)} disabled={!inspect || inspect.running || !inspect.uninstallable} className="rounded-lg bg-orange-600 px-4 py-2 text-xs font-semibold text-white hover:bg-orange-700 disabled:opacity-40">确认卸载</button>
+              <button onClick={() => void uninstallApp(showConfirm)} disabled={!inspect || appStatus(showConfirm) !== 'uninstallable'} className="rounded-lg bg-orange-600 px-4 py-2 text-xs font-semibold text-white hover:bg-orange-700 disabled:opacity-40">确认卸载</button>
             </div>
           </div>
         </div>

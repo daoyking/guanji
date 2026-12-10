@@ -30,24 +30,22 @@ use std::time::SystemTime;
 /// 符号链接不跟随，避免循环。
 pub fn dir_size_limited(path: &Path, max_depth: u32) -> u64 {
     fn walk(path: &Path, depth: u32, max_depth: u32) -> u64 {
-        let mut size = 0u64;
-        if path.is_file() {
-            return fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        }
-        if !path.is_dir() {
-            return 0;
-        }
+        // 必须用 symlink_metadata：is_dir()/metadata() 会跟随符号链接。
+        // WPS 的 .app 内嵌软链把 4GB 算成 143GB；容器里的 Data/Music 等软链
+        // 会指向整个用户目录，把 QQ 的 599MB 算成 30GB。
+        let meta = match fs::symlink_metadata(path) { Ok(m) => m, Err(_) => return 0 };
+        let ft = meta.file_type();
+        if ft.is_symlink() { return meta.len(); }
+        if ft.is_file() { return meta.len(); }
+        if !ft.is_dir() { return 0; }
         let entries = match fs::read_dir(path) { Ok(e) => e, Err(_) => return 0 };
+        let mut size = 0u64;
         for e in entries.flatten() {
             let p = e.path();
-            if p.is_dir() {
-                if max_depth == 0 || depth < max_depth {
-                    size += walk(&p, depth + 1, max_depth);
-                } else {
-                    size += fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-                }
-            } else if let Ok(m) = fs::metadata(&p) {
-                size += m.len();
+            if max_depth == 0 || depth < max_depth {
+                size += walk(&p, depth + 1, max_depth);
+            } else {
+                size += fs::symlink_metadata(&p).map(|m| m.len()).unwrap_or(0);
             }
         }
         size
@@ -157,5 +155,30 @@ mod tests {
         let (cut, total) = truncate_chars("你好abc", 10);
         assert_eq!(cut, "你好abc");
         assert_eq!(total, 5);
+    }
+
+    #[test]
+    fn dir_size_does_not_follow_symlinks() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let base = std::env::temp_dir().join(format!("prism_dirsize_test_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&base);
+            let big = base.join("big");
+            let app = base.join("app");
+            fs::create_dir_all(&big).unwrap();
+            fs::create_dir_all(&app).unwrap();
+            // 目标目录里放 1MB 数据
+            let payload = vec![0u8; 1_000_000];
+            fs::write(big.join("payload.bin"), &payload).unwrap();
+            // app 内放一个小文件 + 一个指向 big 的软链
+            fs::write(app.join("small.bin"), b"tiny").unwrap();
+            symlink(&big, app.join("link")).unwrap();
+
+            let size = dir_size(&app);
+            // 只算 small.bin + 软链本身，不能把 big/payload.bin 算进去
+            assert!(size < 100_000, "跟随了符号链接，得到 {} 字节", size);
+            let _ = fs::remove_dir_all(&base);
+        }
     }
 }
