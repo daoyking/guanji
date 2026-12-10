@@ -9,6 +9,7 @@ import Privacy from './pages/Privacy';
 import History from './pages/History';
 import Storage from './pages/Storage';
 import Processes from './pages/Processes';
+import ActivityMonitor from './pages/ActivityMonitor';
 import Apps from './pages/Apps';
 import Packages from './pages/Packages';
 import Models from './pages/Models';
@@ -21,11 +22,11 @@ import Settings from './pages/Settings';
 import AgentChat from './pages/AgentChat';
 import { useEffect } from 'react';
 
-type Page = 'agent' | 'dashboard' | 'files' | 'duplicates' | 'deepclean' | 'startup' | 'privacy' | 'storage' | 'history' | 'processes' | 'apps' | 'packages' | 'models' | 'tasks' | 'services' | 'clipboard' | 'memories' | 'notifications' | 'settings';
+type Page = 'agent' | 'dashboard' | 'files' | 'duplicates' | 'deepclean' | 'startup' | 'privacy' | 'storage' | 'history' | 'processes' | 'activity' | 'apps' | 'packages' | 'models' | 'tasks' | 'services' | 'clipboard' | 'memories' | 'notifications' | 'settings';
 
 const PAGES: Page[] = [
   'agent', 'dashboard', 'files', 'duplicates', 'deepclean', 'startup', 'privacy', 'storage',
-  'history', 'processes', 'apps', 'packages', 'models', 'tasks', 'services', 'clipboard', 'memories',
+  'history', 'processes', 'activity', 'apps', 'packages', 'models', 'tasks', 'services', 'clipboard', 'memories',
   'notifications', 'settings',
 ];
 
@@ -83,6 +84,7 @@ export default function App() {
       case 'storage': return <Storage />;
       case 'history': return <History />;
       case 'processes': return <Processes />;
+      case 'activity': return <ActivityMonitor />;
       case 'apps': return <Apps />;
       case 'packages': return <Packages />;
       case 'models': return <Models />;

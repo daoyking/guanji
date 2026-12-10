@@ -31,6 +31,17 @@ pub struct ProcessInfo {
     pub cpu_percent: f32,
     pub memory_mb: u64,
     pub status: String,
+    /// 可执行文件绝对路径（可能为空）
+    pub exe: String,
+    /// 线程数
+    pub threads: u32,
+    /// 已运行秒数
+    pub run_time_secs: u64,
+    /// 父进程 PID
+    pub parent_pid: Option<u32>,
+    /// 累计磁盘读/写（MB），sysinfo 拿不到时为 0
+    pub disk_read_mb: f64,
+    pub disk_written_mb: f64,
     /// 终止风险等级：dangerous / caution / safe
     pub kill_risk: String,
     /// 终止建议文案
@@ -340,9 +351,18 @@ pub fn get_processes(limit: u32) -> Result<Vec<ProcessInfo>, String> {
             let name = p.name().to_string_lossy().to_string();
             let exe = p.exe().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
             let a = assess_process(pid, &name, &exe, self_pid);
+            let disk = p.disk_usage();
+            // sysinfo 在 macOS 上 tasks() 恒为 None，线程数拿不到时填 0，前端显示 "—"
+            let threads = p.tasks().map(|t| t.len() as u32).unwrap_or(0);
             ProcessInfo {
                 pid,
                 name,
+                exe,
+                threads,
+                run_time_secs: p.run_time(),
+                parent_pid: p.parent().map(|pp| pp.as_u32()),
+                disk_read_mb: disk.total_read_bytes as f64 / (1024.0 * 1024.0),
+                disk_written_mb: disk.total_written_bytes as f64 / (1024.0 * 1024.0),
                 cpu_percent: p.cpu_usage(),
                 memory_mb: p.memory() / (1024 * 1024),
                 status: format!("{:?}", p.status()),
