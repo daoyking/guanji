@@ -19,6 +19,7 @@ pub mod privacy;
 pub mod explain;
 pub mod monitor;
 pub mod tray;
+pub mod packages;
 
 use std::fs;
 use std::path::Path;

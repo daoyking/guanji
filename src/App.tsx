@@ -10,6 +10,7 @@ import History from './pages/History';
 import Storage from './pages/Storage';
 import Processes from './pages/Processes';
 import Apps from './pages/Apps';
+import Packages from './pages/Packages';
 import Models from './pages/Models';
 import Tasks from './pages/Tasks';
 import Services from './pages/Services';
@@ -20,11 +21,11 @@ import Settings from './pages/Settings';
 import AgentChat from './pages/AgentChat';
 import { useEffect } from 'react';
 
-type Page = 'agent' | 'dashboard' | 'files' | 'duplicates' | 'deepclean' | 'startup' | 'privacy' | 'storage' | 'history' | 'processes' | 'apps' | 'models' | 'tasks' | 'services' | 'clipboard' | 'memories' | 'notifications' | 'settings';
+type Page = 'agent' | 'dashboard' | 'files' | 'duplicates' | 'deepclean' | 'startup' | 'privacy' | 'storage' | 'history' | 'processes' | 'apps' | 'packages' | 'models' | 'tasks' | 'services' | 'clipboard' | 'memories' | 'notifications' | 'settings';
 
 const PAGES: Page[] = [
   'agent', 'dashboard', 'files', 'duplicates', 'deepclean', 'startup', 'privacy', 'storage',
-  'history', 'processes', 'apps', 'models', 'tasks', 'services', 'clipboard', 'memories',
+  'history', 'processes', 'apps', 'packages', 'models', 'tasks', 'services', 'clipboard', 'memories',
   'notifications', 'settings',
 ];
 
@@ -83,6 +84,7 @@ export default function App() {
       case 'history': return <History />;
       case 'processes': return <Processes />;
       case 'apps': return <Apps />;
+      case 'packages': return <Packages />;
       case 'models': return <Models />;
       case 'tasks': return <Tasks />;
       case 'services': return <Services />;

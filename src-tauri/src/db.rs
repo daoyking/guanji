@@ -266,6 +266,7 @@ pub mod operation_actions {
     pub const STARTUP_ENABLE: &str = "startup_enable";
     pub const PRIVACY_CLEAN: &str = "privacy_clean";
     pub const AUTO_CLEAN: &str = "auto_clean";
+    pub const PACKAGE_UNINSTALL: &str = "package_uninstall";
 }
 
 /// 把 action 映射成中文短标签，供前端展示兜底（前端也可自行覆盖）。
@@ -282,6 +283,7 @@ pub fn operation_label(action: &str) -> &'static str {
         operation_actions::STARTUP_ENABLE => "恢复启动项",
         operation_actions::PRIVACY_CLEAN => "隐私清理",
         operation_actions::AUTO_CLEAN => "自动清理",
+        operation_actions::PACKAGE_UNINSTALL => "卸载开发包",
         _ => "其他操作",
     }
 }

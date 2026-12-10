@@ -54,6 +54,11 @@ fn main() {
             modules::apps::launch_app,
             modules::apps::cleanup_app_data,
             modules::apps::uninstall_app,
+            // Package managers (Homebrew / npm / pip / cargo)
+            modules::packages::list_package_managers,
+            modules::packages::scan_packages,
+            modules::packages::uninstall_package,
+            modules::packages::uninstall_packages,
             // Database operations (memories & settings)
             db::list_memories,
             db::add_memory,

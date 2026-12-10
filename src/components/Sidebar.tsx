@@ -32,6 +32,7 @@ const navGroups: { title: string; items: NavItem[] }[] = [
     title: '系统工具',
     items: [
       { id: 'apps', label: '应用卸载', icon: '📱' },
+      { id: 'packages', label: '包管理器', icon: '📦' },
       { id: 'startup', label: '启动项管理', icon: '🚀' },
       { id: 'processes', label: '进程管理', icon: '⚙️' },
       { id: 'services', label: '本地服务', icon: '🔗' },
@@ -119,7 +120,7 @@ export default function Sidebar({ currentPage, onPageChange }: SidebarProps) {
       {/* 页脚 */}
       <div className="flex items-center gap-1.5 border-t border-[#e8ddce] px-3 py-2.5">
         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" title="本地运行" />
-        <p className="text-[10px] text-[#a08e7a]">v0.27.0 · Alpha</p>
+        <p className="text-[10px] text-[#a08e7a]">v0.30.0 · Alpha</p>
       </div>
     </aside>
   );
