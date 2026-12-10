@@ -1688,6 +1688,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "smc-lib",
  "sysinfo",
  "tauri",
  "tauri-build",
@@ -2811,6 +2812,16 @@ dependencies = [
  "block2",
  "libc",
  "objc2",
+ "objc2-core-foundation",
+]
+
+[[package]]
+name = "objc2-io-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33fafba39597d6dc1fb709123dfa8289d39406734be322956a69f0931c73bb15"
+dependencies = [
+ "libc",
  "objc2-core-foundation",
 ]
 
@@ -4071,6 +4082,16 @@ name = "smallvec"
 version = "1.16.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46"
+
+[[package]]
+name = "smc-lib"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "918ea90ec6380b9113ae499b4adf0bb492da0a635cbd775cfb352bdd4d0a1d10"
+dependencies = [
+ "libc",
+ "objc2-io-kit",
+]
 
 [[package]]
 name = "socket2"

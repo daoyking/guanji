@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import ResultDialog from '../components/ResultDialog';
-import MonitorPopover from '../components/MonitorPopover';
+import MonitorPopover, { type HardwareMetrics } from '../components/MonitorPopover';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { checkForUpdate } from '@/lib/versionCheck';
@@ -85,6 +85,7 @@ function utcDay(s: string): string {
 export default function Dashboard() {
   const [tick, setTick] = useState<MonitorTick | null>(null);
   const [device, setDevice] = useState<DeviceInfo | null>(null);
+  const [hw, setHw] = useState<HardwareMetrics | null>(null);
   const [cleanSize, setCleanSize] = useState(0);
   const [cleanAt, setCleanAt] = useState('');
   const [cleaning, setCleaning] = useState(false);
@@ -163,6 +164,17 @@ export default function Dashboard() {
 
   useEffect(() => {
     checkForUpdate().then(setUpdateInfo).catch(console.error);
+  }, []);
+
+  // 硬件指标（SMC 温度 + 磁盘读写速率）每 2 秒轮询；磁盘速率依赖两次差分，首帧为 null
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = () => invoke<HardwareMetrics>('get_hardware_metrics')
+      .then((m) => { if (!cancelled) setHw(m); })
+      .catch((e) => console.error('hardware metrics failed:', e));
+    void refresh();
+    const id = window.setInterval(() => void refresh(), 2000);
+    return () => { cancelled = true; window.clearInterval(id); };
   }, []);
 
   // 清理记录按 UTC 日期聚合：过去 N 天，每天释放字节数
@@ -278,14 +290,18 @@ export default function Dashboard() {
             {stat('CPU', `${cpuPct.toFixed(0)}%`, cpuPct, '🧠')}
             {stat('内存', `${memPct.toFixed(0)}%`, memPct, '💾')}
             <div className="min-w-0 flex-1 px-3">
-              <div className="flex items-center gap-1.5 text-[11px] text-[#9a8a76]"><span className="text-[13px]">🎮</span><span>GPU</span></div>
-              <div className="mt-1 text-xl font-semibold tabular-nums text-[#3d3228]">—</div>
-              <div className="mt-1.5 text-[10px] text-[#b0a08b]">系统未开放</div>
+              <div className="flex items-center gap-1.5 text-[11px] text-[#9a8a76]"><span className="text-[13px]">🎮</span><span>GPU 温度</span></div>
+              <div className="mt-1 text-xl font-semibold tabular-nums" style={{ color: hw?.gpu_temp_c == null ? '#3d3228' : barColor(hw.gpu_temp_c) }}>
+                {hw?.gpu_temp_c != null ? `${hw.gpu_temp_c.toFixed(0)}°C` : '—'}
+              </div>
+              <div className="mt-1.5 text-[10px] text-[#b0a08b]">{hw?.smc_key_gpu ? `SMC ${hw.smc_key_gpu}` : '读取中'}</div>
             </div>
             <div className="min-w-0 flex-1 px-3 last:pr-0">
               <div className="flex items-center gap-1.5 text-[11px] text-[#9a8a76]"><span className="text-[13px]">🌡️</span><span>CPU 温度</span></div>
-              <div className="mt-1 text-xl font-semibold tabular-nums text-[#3d3228]">—</div>
-              <div className="mt-1.5 text-[10px] text-[#b0a08b]">macOS 未开放</div>
+              <div className="mt-1 text-xl font-semibold tabular-nums" style={{ color: hw?.cpu_temp_c == null ? '#3d3228' : barColor(hw.cpu_temp_c) }}>
+                {hw?.cpu_temp_c != null ? `${hw.cpu_temp_c.toFixed(0)}°C` : '—'}
+              </div>
+              <div className="mt-1.5 text-[10px] text-[#b0a08b]">{hw?.smc_key_cpu ? `SMC ${hw.smc_key_cpu}` : '读取中'}</div>
             </div>
           </div>
           <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2 border-t border-[#f0e8dc] pt-3 text-[11px]">
@@ -295,7 +311,9 @@ export default function Dashboard() {
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="flex shrink-0 items-center gap-1 text-[#9a8a76]">💽 磁盘</span>
-              <span className="text-[#b0a08b]">读取 —　写入 —</span>
+              <span className={hw?.disk_read_mbps == null ? 'text-[#b0a08b]' : 'tabular-nums text-[#6b5c4b]'}>
+                读取 {hw?.disk_read_mbps != null ? `${hw.disk_read_mbps.toFixed(1)} MB/s` : '—'}　写入 {hw?.disk_write_mbps != null ? `${hw.disk_write_mbps.toFixed(1)} MB/s` : '—'}
+              </span>
             </div>
           </div>
         </section>
@@ -412,6 +430,7 @@ export default function Dashboard() {
         <MonitorPopover
           tick={tick}
           device={device}
+          hw={hw}
           onClose={() => setPopoverOpen(false)}
           onNavigate={navigateTo}
         />

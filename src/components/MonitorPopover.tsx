@@ -25,6 +25,17 @@ export interface DeviceView {
   uptime_secs: number;
 }
 
+/** 与后端 modules::device::HardwareMetrics 对应 */
+export interface HardwareMetrics {
+  cpu_temp_c: number | null;
+  gpu_temp_c: number | null;
+  battery_temp_c: number | null;
+  disk_read_mbps: number | null;
+  disk_write_mbps: number | null;
+  smc_key_cpu: string;
+  smc_key_gpu: string;
+}
+
 interface ProcView {
   pid: number;
   name: string;
@@ -145,11 +156,12 @@ function Ranking({ procs, metric, title }: { procs: ProcView[]; metric: 'cpu_per
 interface Props {
   tick: TickView | null;
   device: DeviceView | null;
+  hw: HardwareMetrics | null;
   onClose: () => void;
   onNavigate: (hash: string) => void;
 }
 
-export default function MonitorPopover({ tick, device, onClose, onNavigate }: Props) {
+export default function MonitorPopover({ tick, device, hw, onClose, onNavigate }: Props) {
   const [tab, setTab] = useState<Tab>('overview');
   const [pinned, setPinned] = useState(false);
   const [procs, setProcs] = useState<ProcView[]>([]);
@@ -202,14 +214,14 @@ export default function MonitorPopover({ tick, device, onClose, onNavigate }: Pr
             <div className="flex divide-x divide-[#3d3834]">
               <Metric label="CPU" value={`${cpu.toFixed(0)}%`} percent={cpu} icon="🧠" />
               <Metric label="内存" value={`${mem.toFixed(0)}%`} percent={mem} icon="💾" />
-              <Metric label="GPU" value="—" icon="🎮" />
-              <Metric label="温度" value="—" icon="🌡️" />
+              <Metric label="GPU" value={hw?.gpu_temp_c != null ? `${hw.gpu_temp_c.toFixed(0)}°C` : '—'} icon="🎮" />
+              <Metric label="温度" value={hw?.cpu_temp_c != null ? `${hw.cpu_temp_c.toFixed(0)}°C` : '—'} icon="🌡️" />
             </div>
             <div className="rounded-lg bg-[#2e2a27] p-3">
               <Row label="Wi-Fi 上传" value={`${rx.toFixed(1)} KB/s`} />
               <Row label="Wi-Fi 下载" value={`${tx.toFixed(1)} KB/s`} />
-              <Row label="磁盘读取" value="—" />
-              <Row label="磁盘写入" value="—" />
+              <Row label="磁盘读取" value={hw?.disk_read_mbps != null ? `${hw.disk_read_mbps.toFixed(1)} MB/s` : '—'} />
+              <Row label="磁盘写入" value={hw?.disk_write_mbps != null ? `${hw.disk_write_mbps.toFixed(1)} MB/s` : '—'} />
             </div>
             <div className="rounded-lg bg-[#2e2a27] p-3">
               <div className="mb-1 text-[10px] text-[#948980]">CPU 使用率（最近 60 次采样）</div>
@@ -228,8 +240,8 @@ export default function MonitorPopover({ tick, device, onClose, onNavigate }: Pr
             </div>
             <Sparkline values={history.map((h) => h.cpu)} color={level(cpu)} />
             <div className="mt-3">
-              <div className="flex items-center justify-between text-[11px]"><span className="flex items-center gap-1 text-[#948980]">温度 <span title="macOS 未开放 CPU 温度接口">ⓘ</span></span><span className="font-medium text-[#ece5dc]">—</span></div>
-              <div className="mt-1.5 h-[5px] overflow-hidden rounded-full bg-[#4a4440]"><div className="h-full w-0 rounded-full bg-[#e0a243]" /></div>
+              <div className="flex items-center justify-between text-[11px]"><span className="flex items-center gap-1 text-[#948980]">温度 <span title={hw?.smc_key_cpu ? `SMC ${hw.smc_key_cpu}` : 'SMC 传感器'}>ⓘ</span></span><span className="font-medium text-[#ece5dc]">{hw?.cpu_temp_c != null ? `${hw.cpu_temp_c.toFixed(1)}°C` : '—'}</span></div>
+              <div className="mt-1.5 h-[5px] overflow-hidden rounded-full bg-[#4a4440]"><div className="h-full rounded-full bg-[#e0a243] transition-all duration-500" style={{ width: `${hw?.cpu_temp_c != null ? Math.min(100, hw.cpu_temp_c) : 0}%` }} /></div>
             </div>
             <div className="mt-3 rounded-lg bg-[#2e2a27] px-3">
               <Row label="能效核心" value={`${Math.max(1, (device?.physical_cores || 8) - perfCores)} 核`} />
@@ -250,7 +262,7 @@ export default function MonitorPopover({ tick, device, onClose, onNavigate }: Pr
             <Sparkline values={[]} color="#e0a243" />
             <div className="mt-1 text-[10px] text-[#6f655d]">macOS 未开放 GPU 使用率接口</div>
             <div className="mt-3 rounded-lg bg-[#2e2a27] px-3">
-              <Row label="温度" value="—" />
+              <Row label="温度" value={hw?.gpu_temp_c != null ? `${hw.gpu_temp_c.toFixed(1)}°C` : '—'} />
               <Row label="核心" value={`${device?.logical_cores || 8}`} />
               <Row label="GPU 相关进程" value={`${gpuProcs.length}`} />
             </div>
@@ -292,8 +304,8 @@ export default function MonitorPopover({ tick, device, onClose, onNavigate }: Pr
             <div className="mt-3 rounded-lg bg-[#2e2a27] px-3">
               <Row label="总容量" value={`${(tick?.disk.total_gb ?? 0).toFixed(1)} GB`} />
               <Row label="可用空间" value={`${(tick?.disk.available_gb ?? 0).toFixed(1)} GB`} />
-              <Row label="读取速率" value="—" />
-              <Row label="写入速率" value="—" />
+              <Row label="读取速率" value={hw?.disk_read_mbps != null ? `${hw.disk_read_mbps.toFixed(1)} MB/s` : '—'} />
+              <Row label="写入速率" value={hw?.disk_write_mbps != null ? `${hw.disk_write_mbps.toFixed(1)} MB/s` : '—'} />
             </div>
             <Ranking procs={procs} metric="io" title="磁盘占用排行" />
           </div>
